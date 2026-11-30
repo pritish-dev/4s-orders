@@ -5320,16 +5320,13 @@ function leagueAuto(orders, matchKey, startISO, endISO, leadPhones){
       const cd=(/^\d{4}-\d{2}-\d{2}/.test(String(o.happyCodeDate||''))?String(o.happyCodeDate).slice(0,10):'')||iso;
       if((!startISO||cd>=startISO) && (!endISO||cd<=endISO)) leadDone++;
     }
-    // Completed order (Blue Cap): Installation Done, or a 4S order (shipped from the
-    // 4Sinteriors warehouse) once Delivered. Credited to the date it was completed
-    // (the Happy Code date), else the booking date.
-    if(leagueOrderCompleted(o)){
-      const cd=(/^\d{4}-\d{2}-\d{2}/.test(String(o.happyCodeDate||''))?String(o.happyCodeDate).slice(0,10):'')||iso;
-      if((!startISO||cd>=startISO) && (!endISO||cd<=endISO)) completed++;
-    }
     if(startISO && iso<startISO) return;
     if(endISO   && iso>endISO)   return;
     orderCount++;                                                     // orders booked (excl. B2B)
+    // Closed order (Blue Cap): an order BOOKED in this window that is now
+    // Installation Done, or a 4S order (4Sinteriors warehouse) marked Delivered.
+    // Orders booked in an earlier month don't count, even if closed this month.
+    if(leagueOrderCompleted(o)) completed++;
     { const sp=_channelSplit(o); basic += sp.franchise + sp.homeLockers; } // net basic (excl. 4S channel)
     if(isLead) leadConv++;                                            // lead converted on booking
   });
@@ -6007,7 +6004,7 @@ function LeagueScreen({ctx}) {
     L.push('📊 Score line: *'+wa.team.name+' '+wa.weeks+' – '+wb.weeks+' '+wb.team.name+'*'+(S.ties?' ('+S.ties+' tied)':''));
     L.push('🏆 Champions of the Month: *'+(mstd.champion?mstd.champion.name:'Tied — no champion')+'*');
     L.push('🧢 Orange Cap (highest bill sales): *'+(mstd.orangeCap?mstd.orangeCap.name+'* — '+_lakh(mstd.orangeCap.auto.bill):'—*'));
-    L.push('🧢 Blue Cap (most completed orders): *'+(mstd.blueCap?mstd.blueCap.name+'* — '+mstd.blueCap.auto.completed+' completed':'—*'));
+    L.push('🧢 Blue Cap (most orders closed, booked this month): *'+(mstd.blueCap?mstd.blueCap.name+'* — '+mstd.blueCap.auto.completed+' completed':'—*'));
     L.push('⭐ Most reviews: *'+(S.reviews&&S.reviews.best>0?nm(S.reviews)+'* — '+S.reviews.best:'—*'));
     L.push('🔁 Most leads converted: *'+(S.leads&&S.leads.best>0?nm(S.leads)+'* — '+S.leads.best:'—*'));
     L.push('✅ Most correct order updates (min. 10 orders): *'+(S.updates?nm(S.updates)+'* — '+S.updates.best+' deduction'+(S.updates.best===1?'':'s'):'No one booked 10 orders*'));
@@ -6244,7 +6241,7 @@ function LeagueScreen({ctx}) {
               <Row icon="🏏" label="Score line" sub={'weeks won'+(S.ties?' · '+S.ties+' tied':'')} value={<span>{ta.team.name.replace('4S ','')} <span style={{fontFamily:T.mono}}>{ta.weeks} – {tb.weeks}</span> {tb.team.name.replace('4S ','')}</span>}/>
               <Row icon="🏆" label="Champions of the month" value={mstd.champion?mstd.champion.name:'Tied — no champion'} color={mstd.champion?mstd.champion.accent:T.ink3}/>
               <Row icon="🧢" label="Orange Cap" sub="highest bill sales" value={mstd.orangeCap?<>{mstd.orangeCap.name}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{_fmtAmt(mstd.orangeCap.auto.bill)}</div></>:'—'} color="#e07b1a"/>
-              <Row icon="🧢" label="Blue Cap" sub="most completed orders" value={mstd.blueCap?<>{mstd.blueCap.name}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{mstd.blueCap.auto.completed} completed</div></>:'—'} color="#1560d0"/>
+              <Row icon="🧢" label="Blue Cap" sub="most orders closed (booked this month)" value={mstd.blueCap?<>{mstd.blueCap.name}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{mstd.blueCap.auto.completed} completed</div></>:'—'} color="#1560d0"/>
               <Row icon="⭐" label="Most reviews collected" value={S.reviews&&S.reviews.best>0?<>{names(S.reviews)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{S.reviews.best} reviews</div></>:'—'}/>
               <Row icon="🔁" label="Most leads converted" value={S.leads&&S.leads.best>0?<>{names(S.leads)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{S.leads.best} conversions</div></>:'—'}/>
               <Row icon="✅" label="Most correct order updates" sub="fewest order deductions · min. 10 orders" value={S.updates?<>{names(S.updates)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{S.updates.best} deduction{S.updates.best===1?'':'s'}</div></>:<span style={{fontSize:11,color:T.ink4}}>No one booked 10 orders</span>}/>
@@ -6564,7 +6561,7 @@ function LeagueScreen({ctx}) {
             </div>
             <div style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,padding:'10px 12px'}}>
               <div style={{display:'flex',alignItems:'center',gap:6}}><span style={{fontSize:16}}>🧢</span><span style={{fontSize:11,fontWeight:800,color:'#1560d0'}}>Blue Cap</span></div>
-              <div style={{fontSize:9.5,color:T.ink4,marginTop:1}}>Most completed orders this month</div>
+              <div style={{fontSize:9.5,color:T.ink4,marginTop:1}}>Most orders closed — booked this month</div>
               <div style={{fontSize:14,fontWeight:900,color:T.ink,marginTop:4}}>{mstd.blueCap?mstd.blueCap.name:'—'}</div>
               {mstd.blueCap&&<div style={{fontSize:10,fontFamily:T.mono,color:T.ink3}}>{mstd.blueCap.auto.completed} completed</div>}
             </div>
@@ -6675,7 +6672,7 @@ function LeagueScreen({ctx}) {
                 ['Order deductions repeat weekly','checked on the last day of every week (7th, 14th, 21st, 28th & month end) from 1 Nov 2026 and charged to the order\'s salesperson — again every week until the order\'s status is updated'],
                 ['Salesman of the Month','decided on points — see "How the Salesman of the Month is decided" below'],
                 ['Orange Cap','highest bill sales value in the month (bill sales from the Monthly Target section, orders Complete / Installation Done only) — running through the weekly battles, final at month-end'],
-                ['Blue Cap','most completed orders in the month — orders marked Installation Done, and 4S orders marked Delivered (B2B & Free Stock excluded)'],
+                ['Blue Cap','most orders closed among the orders BOOKED in that month — marked Installation Done, or 4S orders marked Delivered (B2B & Free Stock excluded). Orders booked in an earlier month don\'t count'],
               ].map((r,i,arr)=>(
                 <div key={i} style={{display:'flex',gap:8,padding:'6px 0',borderBottom:i<arr.length-1?`1px solid ${T.line}`:'none'}}>
                   <span style={{flexShrink:0,width:20,height:20,borderRadius:99,background:T.ink,color:'#fff',fontSize:10,fontWeight:800,display:'flex',alignItems:'center',justifyContent:'center'}}>{i+1}</span>
