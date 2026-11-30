@@ -4937,19 +4937,32 @@ const TARGET_WEEKS_FROM = '2026-11-01';
 // `bill` (see leagueBill) filters the invoices: only bills whose order is
 // Complete (Installation Done) — or Delivery at Godown when the admin switch is
 // on — count towards the target.
+// Weekly bill-sales target rule:
+//   • Weeks 1–4: individual weekly target = monthly target ÷ 4; bill sales in that
+//     week ≥ it → +P. Not met → 0 (no minus marking).
+//   • Week 5 (29th → month end): +P only if the monthly target is achieved
+//     (month-to-date bill sales ≥ monthly target). In a 28-day month (no week 5)
+//     the monthly check is added to week 4.
+function leagueWeekIdx(w){ return Math.floor((Number(String(w.startISO).slice(8,10))-1)/7)+1; }
+function leagueTargetStatus(tr, bill, w, dim, dated){
+  if(!(tr && tr.target>0)) return null;
+  const idx = leagueWeekIdx(w);
+  const sd = Number(String(w.startISO).slice(8,10)), ed = Number(String(w.endISO).slice(8,10));
+  const mTarget = Math.round(tr.target), mAch = leagueBillOf(tr, bill, 1, ed, dim);
+  const monthRes = { target:mTarget, achieved:mAch, met: mAch>=mTarget };
+  if(idx>=5) return { monthly:true, ...monthRes, month:null };
+  let target, achieved;
+  if(dated!==false){ target = Math.round(tr.target/4); achieved = leagueBillOf(tr, bill, sd, ed, dim); }
+  else { target = Math.round(tr.target*idx/4); achieved = mAch; }          // no invoice dates → month-to-date
+  return { monthly:false, target, achieved, met: achieved>=target, month: ed>=dim ? monthRes : null };
+}
 function weeklyTargetResult(d, pl, w, dim, P, bill){
   const tr = targetRowFor(d&&d.people, pl);
-  if (!(tr && tr.target>0)) return null;
+  const st = leagueTargetStatus(tr, bill, w, dim, !!(d&&d.invoiceDated));
+  if (!st) return null;
   P = Math.abs(Number(P)||0);
-  const sd = Number(String(w.startISO).slice(8,10)), ed = Number(String(w.endISO).slice(8,10));
-  if (d.invoiceDated) {
-    const target = Math.round(tr.target*w.days/dim);
-    const achieved = leagueBillOf(tr, bill, sd, ed, dim);
-    return { target, achieved, pts: achieved>=target ? P : -P };
-  }
-  const target = Math.round(tr.target*ed/dim);
-  const achieved = leagueBillOf(tr, bill, 1, dim, dim);
-  return { target, achieved, pts: achieved>=target ? P : -P };
+  const pts = (st.met ? P : 0) + (st.month && st.month.met ? P : 0);
+  return { target:st.target, achieved:st.achieved, pts, monthly:st.monthly, month:st.month };
 }
 // ── Bill sales (Monthly Target section → league) ──────────────────────────
 // The league's weekly / monthly targets are measured on BILL SALES — the taxable
@@ -5038,7 +5051,7 @@ const LEAGUE_PTS_EDITABLE = [
   { key:'followupMissed', label:'Missed follow-up',          hint:'manual · penalty' },
   { key:'timingPenalty',  label:'Timing',                    hint:'manual · penalty' },
   { key:'dressCode',      label:'Dress code',                hint:'manual · penalty' },
-  { key:'targetWeek',     label:'Weekly sales target (±)',   hint:'auto · + if the weekly target is met, − if missed' },
+  { key:'targetWeek',     label:'Weekly bill sales target (+)', hint:'auto · weeks 1–4: + if monthly target ÷ 4 met in the week · week 5: + if the monthly target is met · no minus' },
   { key:'overdueDelivery',label:'Overdue delivery',          hint:'auto · per order, every week · penalty' },
   { key:'pendingWon',     label:'Pending WON > 24 h',        hint:'auto · per order, every week · penalty' },
   { key:'misOpen',        label:'MIS committed, not closed', hint:'auto · per order not delivered / not fully paid, every week · penalty' },
@@ -5301,7 +5314,7 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
   const weekKeys = src => Object.keys(src).concat(Object.keys(revWeeks).filter(k=>!src[k])).filter(k=>k>=win.startISO && k<=win.endISO);
   const targetWeekPts = name => weekKeys(tWeeks).reduce((acc,k)=>{
     const rv = leagueRevTarget(league, k, name);
-    const v  = rv!==undefined ? rv : (((tWeeks[k]||{}).players||{})[name]||{}).pts;
+    const v  = rv!==undefined ? rv : Math.max(0, Number((((tWeeks[k]||{}).players||{})[name]||{}).pts)||0);   // no minus for a missed target
     return acc+leagueWeekPts(league, k, v);
   }, 0);
   // Settled weekly order-discipline deductions (overdue / Pending WON / MIS open).
@@ -5332,6 +5345,8 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
       // % of the player's monthly bill-sales target achieved in this window (Orange Cap).
       auto.billTarget = trow && trow.target>0 ? trow.target : 0;
       auto.billPct = auto.billTarget>0 ? Math.round(auto.bill/auto.billTarget*1000)/10 : null;
+      // Individual weekly bill-sales target for this league week (shown on the scorecard).
+      auto.tgt = (trow && win.idx) ? leagueTargetStatus(trow, bill, win, dim, bill.dated) : null;
       const man  = leagueManualSum(scores, pl.name, win.startISO, win.endISO);
       const disc = discOf(pl.name);
       const pts = auto.orderCount*PTS.salesConv
@@ -5350,10 +5365,22 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
     const teamBasic  = players.reduce((s,p)=>s+p.auto.basic,0);
     const teamBill   = players.reduce((s,p)=>s+p.auto.bill,0);   // eligible bill sales (Monthly Target section)
     const teamOrders = players.reduce((s,p)=>s+p.auto.orderCount,0);
-    const salesPct   = weeklyTeamTarget>0 ? Math.round(teamBill/weeklyTeamTarget*100) : 0;
+    // Team target = the sum of its players' monthly bill-sales targets (OPS):
+    // weeks 1–4 → ÷ 4 against the week's bill sales; week 5 (and the whole-month
+    // window) → the full monthly target against month-to-date bill sales. With no
+    // individual targets in OPS the admin-set showroom target is used (split ÷ 2).
+    const monthTeamTarget = billReady ? team.players.reduce((s,pl)=>{ const tr=targetRowFor(bill.people,pl); return s+(tr&&tr.target>0?tr.target:0); },0) : 0;
+    const wIdx = win.idx ? leagueWeekIdx(win) : 0;
+    const targetMonthly = monthTeamTarget>0 && (!wIdx || wIdx>=5);
+    let teamTarget = weeklyTeamTarget, teamAch = teamBill;
+    if(monthTeamTarget>0){
+      if(targetMonthly){ teamTarget = Math.round(monthTeamTarget); teamAch = players.reduce((s,p)=>{ const tr=targetRowFor(bill.people,p); return s+(tr?leagueBillOf(tr, bill, 1, wTo, dim):0); },0); }
+      else teamTarget = Math.round(monthTeamTarget/4);
+    }
+    const salesPct   = teamTarget>0 ? Math.round(teamAch/teamTarget*100) : 0;
     const playerPts  = players.reduce((s,p)=>s+p.pts,0);
     const total      = playerPts + salesPct;                 // sales-value % is a team-level score
-    return { ...team, players, teamBasic, teamBill, billReady, teamOrders, salesPct, playerPts, weeklyTeamTarget, total };
+    return { ...team, players, teamBasic, teamBill, billReady, teamOrders, salesPct, playerPts, weeklyTeamTarget:teamTarget, teamTargetAch:teamAch, monthTeamTarget, targetMonthly, total };
   });
   // Individual awards over this window (used for the monthly caps).
   const everyPlayer = [];
@@ -5589,7 +5616,7 @@ function LeagueTeamCard({team, isLeader, decided, pts}) {
         {/* Target progress */}
         <div style={{marginTop:9}}>
           <div style={{display:'flex',justifyContent:'space-between',fontSize:10,opacity:.85,marginBottom:3}}>
-            <span>Bill sales {team.billReady?_fmtAmt(team.teamBill):'(loading…)'} vs weekly target</span><span style={{fontWeight:800}}>{team.weeklyTeamTarget>0?team.salesPct+'%':'set target'}</span>
+            <span>Bill sales {team.billReady?_fmtAmt(team.teamTargetAch):'(loading…)'}{team.targetMonthly?' (month to date) vs monthly target ':' vs weekly target '}{team.weeklyTeamTarget>0?_fmtAmt(team.weeklyTeamTarget):''}</span><span style={{fontWeight:800}}>{team.weeklyTeamTarget>0?team.salesPct+'%':'set target'}</span>
           </div>
           <div style={{height:6,borderRadius:99,background:'rgba(255,255,255,.22)',overflow:'hidden'}}>
             <div style={{height:'100%',width:Math.min(100,team.salesPct)+'%',background:'#fff',borderRadius:99}}/>
@@ -5608,6 +5635,7 @@ function LeagueTeamCard({team, isLeader, decided, pts}) {
               <div style={{minWidth:0}}>
                 <div style={{fontSize:12,fontWeight:800,color:T.ink,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{p.name}</div>
                 <div style={{fontSize:9.5,color:T.ink4,fontFamily:T.mono}}>{_fmtAmt(p.auto.basic)}{p.captain?' · capt':''}{p.disc&&p.disc.pts<0?<span style={{color:T.bad,fontWeight:800}} title="Order deductions (overdue / Pending WON / MIS open)"> · {p.disc.pts} ord</span>:null}</div>
+                {p.auto.tgt&&<div title={p.auto.tgt.monthly?'Monthly bill-sales target vs month-to-date bill sales':'Individual weekly bill-sales target (monthly target ÷ 4) vs bill sales this week'} style={{fontSize:9.5,fontFamily:T.mono,fontWeight:700,color:p.auto.tgt.met?T.ok:T.ink4}}>{p.auto.tgt.monthly?'Month':'Wk'} {_fmtAmt(p.auto.tgt.achieved)}/{_fmtAmt(p.auto.tgt.target)} {p.auto.tgt.met?'✓':'·'}{p.auto.tgt.month?<span style={{color:p.auto.tgt.month.met?T.ok:T.ink4}}> · Month {_fmtAmt(p.auto.tgt.month.achieved)}/{_fmtAmt(p.auto.tgt.month.target)} {p.auto.tgt.month.met?'✓':'·'}</span>:null}</div>}
               </div>
             </div>
             <span style={{textAlign:'center',fontFamily:T.mono,fontSize:12,fontWeight:700,color:T.ink2}}>{p.auto.orderCount}</span>
@@ -5653,7 +5681,7 @@ function LeagueScreen({ctx}) {
   // the admin's godown switch is on.
   const soIdx      = React.useMemo(()=>leagueSoIndex(orders),[orders]);
   const billGodown = !!(league&&league.billGodown);
-  const mkBill = d => d ? { soIdx, godown:billGodown, people:d.people||[] } : null;
+  const mkBill = d => d ? { soIdx, godown:billGodown, people:d.people||[], dated:!!d.invoiceDated } : null;
   const moTgt  = (monthTargets||{})[mo.monthKey] || {};
   const moBill = mkBill(moTgt.data);
   const mstd  = computeMonth(orders, league, mo, leadMap, moBill); // weekly battles + weeks-won + season caps
@@ -6099,6 +6127,30 @@ function LeagueScreen({ctx}) {
           )}
         </div>
 
+        {/* Bill-sales target header for the selected week */}
+        {(()=>{ const mT=wstd.teams.reduce((s,t)=>s+(t.monthTeamTarget||0),0); const monthly=selWeek.idx>=5; return (
+          <div style={{padding:'8px 16px 0'}}>
+            <div style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,padding:'10px 12px'}}>
+              <div style={{display:'flex',justifyContent:'space-between',alignItems:'baseline',gap:8}}>
+                <span style={{fontSize:12,fontWeight:800,color:T.ink}}>Monthly Bill Sales Target:</span>
+                <span style={{fontSize:14,fontWeight:900,fontFamily:T.mono,color:T.ink}}>{mT>0?_fmtAmt(mT):(moTgt.loading?'loading…':'—')}</span>
+              </div>
+              {!monthly&&(
+                <div style={{marginTop:6,paddingTop:6,borderTop:`1px solid ${T.line}`}}>
+                  <div style={{fontSize:11,fontWeight:800,color:T.ink3}}>Team wise weekly bill sales Target <span style={{fontWeight:600,color:T.ink4}}>· Week {selWeek.idx}</span></div>
+                  {wstd.teams.map(t=>(
+                    <div key={t.id} style={{display:'flex',justifyContent:'space-between',alignItems:'baseline',marginTop:3}}>
+                      <span style={{fontSize:11.5,fontWeight:800,color:t.accent}}>{t.emoji} {t.name}</span>
+                      <span style={{fontSize:13,fontWeight:900,fontFamily:T.mono,color:T.ink}}>{t.monthTeamTarget>0?_fmtAmt(Math.round(t.monthTeamTarget/4)):'—'}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div style={{fontSize:9.5,color:T.ink4,marginTop:5,lineHeight:1.4}}>{monthly?'Week 5 — +'+Math.abs(PTS.targetWeek)+' to each salesperson who has achieved their monthly bill-sales target.':'Each salesperson\'s weekly target = their monthly target ÷ 4; achieve it within the week → +'+Math.abs(PTS.targetWeek)+'. No minus for missing it.'}</div>
+            </div>
+          </div>
+        ); })()}
+
         {/* Two team scorecards for the selected week */}
         <div style={{padding:'8px 16px',display:'flex',flexDirection:'column',gap:12}}>
           <LeagueTeamCard team={a} isLeader={wstd.leader===a} decided={decided} pts={PTS}/>
@@ -6161,7 +6213,7 @@ function LeagueScreen({ctx}) {
                 <div style={{fontSize:10,color:T.ink4,lineHeight:1.45,marginTop:1}}>
                   {selWeek.days<7?(selWeek.days+'-day week — '):'Full week — '}
                   {negSet?('set by admin (default: '+(negDefault?'on':'off')+').'):(negDefault?'minus points apply by default.':'no minus points by default (week shorter than 7 days).')}
-                  {!negOn&&' Missed weekly target and order deductions are not charged; any already applied are reverted.'}
+                  {!negOn&&' Order deductions are not charged; any already applied are reverted.'}
                 </div>
               </div>
               {isAdmin&&(
@@ -6182,7 +6234,7 @@ function LeagueScreen({ctx}) {
             <div style={{fontSize:10,fontWeight:800,color:T.ink4,letterSpacing:1.2,margin:'6px 2px'}}>WEEKLY SALES TARGET · WEEK {selWeek.idx}</div>
             <div style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,overflow:'hidden'}}>
               <div style={{fontSize:10,color:T.ink4,padding:'8px 12px',borderBottom:`1px solid ${T.line}`,lineHeight:1.5}}>
-                {selSettled?('✅ Settled '+String(selSettled.at||'').slice(0,10)+' — final.'):(selWeek.endISO<=today?'⏳ Last day of the week — points are applied when a manager/admin opens the league.':'Live — points are applied once, on '+selWeek.range.split(' – ')[1]+' (last day of the week).')} Met → <b style={{color:T.ok}}>+{Math.abs(PTS.targetWeek)}</b> · missed → <b style={{color:T.bad}}>−{Math.abs(PTS.targetWeek)}</b>. Achieved = bill sales of orders that are Complete (Installation Done){billGodown?' or at the godown':''}.
+                {selSettled?('✅ Settled '+String(selSettled.at||'').slice(0,10)+' — final.'):(selWeek.endISO<=today?'⏳ Last day of the week — points are applied when a manager/admin opens the league.':'Live — points are applied once, on '+selWeek.range.split(' – ')[1]+' (last day of the week).')} {selWeek.idx>=5?<>Monthly target achieved (month-to-date) → <b style={{color:T.ok}}>+{Math.abs(PTS.targetWeek)}</b></>:<>Weekly target (monthly ÷ 4) met in the week → <b style={{color:T.ok}}>+{Math.abs(PTS.targetWeek)}</b></>} · not met → <b>0</b> (no minus). Achieved = bill sales of orders that are Complete (Installation Done){billGodown?' or at the godown':''}.
                 {weekRev.target&&<div style={{marginTop:3,color:T.ink3}}>✏️ Revised by admin{weekRev.targetBy?' ('+weekRev.targetBy+')':''}{weekRev.targetAt?' on '+String(weekRev.targetAt).slice(0,10):''}.</div>}
               </div>
               {canRevise&&revEdit!=='target'&&(
@@ -6192,7 +6244,7 @@ function LeagueScreen({ctx}) {
               )}
               {revEdit==='target'&&(
                 <div style={{padding:'8px 12px',borderBottom:`1px solid ${T.line}`,background:'#fffbea'}}>
-                  <div style={{fontSize:10,color:T.ink3,marginBottom:6,lineHeight:1.45}}>Set the corrected sales-target points for Week {selWeek.idx} (e.g. change −{Math.abs(PTS.targetWeek)} to 0). This overrides the automatic / settled figure.</div>
+                  <div style={{fontSize:10,color:T.ink3,marginBottom:6,lineHeight:1.45}}>Set the corrected sales-target points for Week {selWeek.idx} (e.g. 0 or +{Math.abs(PTS.targetWeek)}). This overrides the automatic / settled figure.</div>
                   {Object.keys(revDraft).map(n=>(
                     <div key={n} style={{display:'flex',alignItems:'center',gap:8,padding:'4px 0'}}>
                       <div style={{flex:1,fontSize:12,fontWeight:800,color:T.ink}}>{n}</div>
@@ -6413,7 +6465,8 @@ function LeagueScreen({ctx}) {
                 ['Negative points',_ptsTxt(PTS.followupMissed)+' missed follow-ups, '+_ptsTxt(PTS.timingPenalty)+' timings, '+_ptsTxt(PTS.dressCode)+' dress code / presentation'],
                 ['Happy calling',_ptsTxt(PTS.happyCalling)+' per order with a Happy Code (auto)'],
                 ['Lead converted',_ptsTxt(PTS.leadBooked)+' when a lead you added books an order on a LATER day (auto, matched by phone), plus '+_ptsTxt(PTS.leadCompleted)+' more once that order is marked Complete (Installation Done) — credited in the week it is completed. Lead added and sold on the same day → no points'],
-                ['Weekly sales target (auto)','your monthly target is split by days into each league week (e.g. 7 days of a 30-day month = 7/30 of it). On the last day of each week (7th, 14th, 21st, 28th & month end): bill sales in that week (orders Complete / Installation Done only) ≥ your weekly share → '+_ptsTxt(Math.abs(PTS.targetWeek))+', below it → '+_ptsTxt(-Math.abs(PTS.targetWeek))+'. Applied once, on that last day, from November 2026. No monthly target set → no points'],
+                ['Weekly bill sales target (auto)','weeks 1–4: your weekly target = your monthly bill-sales target ÷ 4; achieve it within that week (bill sales of orders Complete / Installation Done) → '+_ptsTxt(Math.abs(PTS.targetWeek))+'. Week 5 (29th → month end): '+_ptsTxt(Math.abs(PTS.targetWeek))+' only if you have achieved your monthly target. Not achieved → 0 — no minus marking. Settled on the last day of each week. No monthly target set → no points'],
+                ['Team bill sales target','team weekly target = the sum of its players\' monthly targets ÷ 4 (weeks 1–4); in week 5 the team is measured on month-to-date bill sales against its full monthly target'],
                 ['Target ± points (manual)','the admin can also add or deduct extra points'],
                 ['Overdue delivery (auto)',_ptsTxt(-Math.abs(PTS.overdueDelivery))+' per order whose delivery date has passed and is not yet Scheduled / Delivered / Installation Done'],
                 ['Pending WON (auto)',_ptsTxt(-Math.abs(PTS.pendingWon))+' per order still without its WON / SO No more than 24 hours after booking'],
@@ -6550,7 +6603,7 @@ function LeagueScreen({ctx}) {
                     <button onClick={()=>{const s={};LEAGUE_PTS_EDITABLE.forEach(f=>s[f.key]=String(LEAGUE_PTS[f.key]));setPtsDraft(s);}} title="Fill inputs with the default values (still needs Save)" style={{flexShrink:0,height:34,padding:'0 12px',borderRadius:6,background:'#fff',color:T.ink3,border:`1px solid ${T.line}`,fontSize:12,fontWeight:700,cursor:'pointer'}}>Defaults</button>
                   </div>
                 </div>
-                <div style={{fontSize:11,color:T.ink4,background:T.paper2||'#f7f7f8',borderRadius:6,padding:'7px 10px',marginBottom:12}}>Both targets are the <b>whole-showroom</b> <b>bill sales</b> value (taxable value invoiced — from the Monthly Target section, not the order-booking amount) and are split equally between the two teams. Bills count only once the order is Complete (Installation Done). To correct missed follow-up / timing / dress-code marks of a past week, pick that date below. A <b>weekly target</b>, if set, is used for the weekly battle's sales-value % (it wins over the monthly target — set it each week from last week's performance); leave it blank/clear to auto-derive from the monthly target. Orders &amp; sales value are pulled automatically (B2B orders are excluded). Fill the daily manual criteria below — pick the date, fill each player, Save. The board updates instantly.</div>
+                <div style={{fontSize:11,color:T.ink4,background:T.paper2||'#f7f7f8',borderRadius:6,padding:'7px 10px',marginBottom:12}}>Team targets are taken from each player's monthly target in OPS (team weekly target = sum ÷ 4); the two fields here are used only when OPS has no individual targets. Both targets are the <b>whole-showroom</b> <b>bill sales</b> value (taxable value invoiced — from the Monthly Target section, not the order-booking amount) and are split equally between the two teams. Bills count only once the order is Complete (Installation Done). To correct missed follow-up / timing / dress-code marks of a past week, pick that date below. A <b>weekly target</b>, if set, is used for the weekly battle's sales-value % (it wins over the monthly target — set it each week from last week's performance); leave it blank/clear to auto-derive from the monthly target. Orders &amp; sales value are pulled automatically (B2B orders are excluded). Fill the daily manual criteria below — pick the date, fill each player, Save. The board updates instantly.</div>
                 {/* Date */}
                 <label style={{fontSize:10,fontWeight:700,color:T.ink4,letterSpacing:.5}}>SCORE DATE</label>
                 <input type="date" value={editDate} max={_todayISO()} onChange={e=>setEditDate(e.target.value)} style={{...inputStyle,textAlign:'left',padding:'0 8px',marginTop:4,marginBottom:12}}/>
