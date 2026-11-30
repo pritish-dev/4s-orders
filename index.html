@@ -4940,9 +4940,9 @@ const TARGET_WEEKS_FROM = '2026-11-01';
 // Weekly bill-sales target rule:
 //   • Weeks 1–4: individual weekly target = monthly target ÷ 4; bill sales in that
 //     week ≥ it → +P. Not met → 0 (no minus marking).
-//   • Week 5 (29th → month end): +P only if the monthly target is achieved
-//     (month-to-date bill sales ≥ monthly target). In a 28-day month (no week 5)
-//     the monthly check is added to week 4.
+//   • Week 5 (29th → month end) ONLY: +P if the salesperson achieved 100% of
+//     their monthly target (total bill sales for the entire month ≥ monthly
+//     target), else 0. A 28-day month has no week 5, so no monthly bonus.
 function leagueWeekIdx(w){ return Math.floor((Number(String(w.startISO).slice(8,10))-1)/7)+1; }
 function leagueTargetStatus(tr, bill, w, dim, dated){
   if(!(tr && tr.target>0)) return null;
@@ -4954,7 +4954,7 @@ function leagueTargetStatus(tr, bill, w, dim, dated){
   let target, achieved;
   if(dated!==false){ target = Math.round(tr.target/4); achieved = leagueBillOf(tr, bill, sd, ed, dim); }
   else { target = Math.round(tr.target*idx/4); achieved = mAch; }          // no invoice dates → month-to-date
-  return { monthly:false, target, achieved, met: achieved>=target, month: ed>=dim ? monthRes : null };
+  return { monthly:false, target, achieved, met: achieved>=target, month: null };
 }
 function weeklyTargetResult(d, pl, w, dim, P, bill){
   const tr = targetRowFor(d&&d.people, pl);
@@ -5051,7 +5051,7 @@ const LEAGUE_PTS_EDITABLE = [
   { key:'followupMissed', label:'Missed follow-up',          hint:'manual · penalty' },
   { key:'timingPenalty',  label:'Timing',                    hint:'manual · penalty' },
   { key:'dressCode',      label:'Dress code',                hint:'manual · penalty' },
-  { key:'targetWeek',     label:'Weekly bill sales target (+)', hint:'auto · weeks 1–4: + if monthly target ÷ 4 met in the week · week 5: + if the monthly target is met · no minus' },
+  { key:'targetWeek',     label:'Weekly bill sales target (+)', hint:'auto · weeks 1–4: + if monthly target ÷ 4 met in the week · week 5 only: + if 100% of the monthly target is met · no minus' },
   { key:'overdueDelivery',label:'Overdue delivery',          hint:'auto · per order, every week · penalty' },
   { key:'pendingWon',     label:'Pending WON > 24 h',        hint:'auto · per order, every week · penalty' },
   { key:'misOpen',        label:'MIS committed, not closed', hint:'auto · per order not delivered / not fully paid, every week · penalty' },
@@ -6146,7 +6146,7 @@ function LeagueScreen({ctx}) {
                   ))}
                 </div>
               )}
-              <div style={{fontSize:9.5,color:T.ink4,marginTop:5,lineHeight:1.4}}>{monthly?'Week 5 — +'+Math.abs(PTS.targetWeek)+' to each salesperson who has achieved their monthly bill-sales target.':'Each salesperson\'s weekly target = their monthly target ÷ 4; achieve it within the week → +'+Math.abs(PTS.targetWeek)+'. No minus for missing it.'}</div>
+              <div style={{fontSize:9.5,color:T.ink4,marginTop:5,lineHeight:1.4}}>{monthly?'Week 5 — +'+Math.abs(PTS.targetWeek)+' only to a salesperson who achieves 100% of their monthly bill-sales target (total bill sales for the entire month). Otherwise no points.':'Each salesperson\'s weekly target = their monthly target ÷ 4; achieve it within the week → +'+Math.abs(PTS.targetWeek)+'. No minus for missing it.'}</div>
             </div>
           </div>
         ); })()}
@@ -6234,7 +6234,7 @@ function LeagueScreen({ctx}) {
             <div style={{fontSize:10,fontWeight:800,color:T.ink4,letterSpacing:1.2,margin:'6px 2px'}}>WEEKLY SALES TARGET · WEEK {selWeek.idx}</div>
             <div style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,overflow:'hidden'}}>
               <div style={{fontSize:10,color:T.ink4,padding:'8px 12px',borderBottom:`1px solid ${T.line}`,lineHeight:1.5}}>
-                {selSettled?('✅ Settled '+String(selSettled.at||'').slice(0,10)+' — final.'):(selWeek.endISO<=today?'⏳ Last day of the week — points are applied when a manager/admin opens the league.':'Live — points are applied once, on '+selWeek.range.split(' – ')[1]+' (last day of the week).')} {selWeek.idx>=5?<>Monthly target achieved (month-to-date) → <b style={{color:T.ok}}>+{Math.abs(PTS.targetWeek)}</b></>:<>Weekly target (monthly ÷ 4) met in the week → <b style={{color:T.ok}}>+{Math.abs(PTS.targetWeek)}</b></>} · not met → <b>0</b> (no minus). Achieved = bill sales of orders that are Complete (Installation Done){billGodown?' or at the godown':''}.
+                {selSettled?('✅ Settled '+String(selSettled.at||'').slice(0,10)+' — final.'):(selWeek.endISO<=today?'⏳ Last day of the week — points are applied when a manager/admin opens the league.':'Live — points are applied once, on '+selWeek.range.split(' – ')[1]+' (last day of the week).')} {selWeek.idx>=5?<>100% of the monthly target achieved (total bill sales for the entire month) → <b style={{color:T.ok}}>+{Math.abs(PTS.targetWeek)}</b></>:<>Weekly target (monthly ÷ 4) met in the week → <b style={{color:T.ok}}>+{Math.abs(PTS.targetWeek)}</b></>} · not met → <b>0</b> (no minus). Achieved = bill sales of orders that are Complete (Installation Done){billGodown?' or at the godown':''}.
                 {weekRev.target&&<div style={{marginTop:3,color:T.ink3}}>✏️ Revised by admin{weekRev.targetBy?' ('+weekRev.targetBy+')':''}{weekRev.targetAt?' on '+String(weekRev.targetAt).slice(0,10):''}.</div>}
               </div>
               {canRevise&&revEdit!=='target'&&(
@@ -6465,7 +6465,7 @@ function LeagueScreen({ctx}) {
                 ['Negative points',_ptsTxt(PTS.followupMissed)+' missed follow-ups, '+_ptsTxt(PTS.timingPenalty)+' timings, '+_ptsTxt(PTS.dressCode)+' dress code / presentation'],
                 ['Happy calling',_ptsTxt(PTS.happyCalling)+' per order with a Happy Code (auto)'],
                 ['Lead converted',_ptsTxt(PTS.leadBooked)+' when a lead you added books an order on a LATER day (auto, matched by phone), plus '+_ptsTxt(PTS.leadCompleted)+' more once that order is marked Complete (Installation Done) — credited in the week it is completed. Lead added and sold on the same day → no points'],
-                ['Weekly bill sales target (auto)','weeks 1–4: your weekly target = your monthly bill-sales target ÷ 4; achieve it within that week (bill sales of orders Complete / Installation Done) → '+_ptsTxt(Math.abs(PTS.targetWeek))+'. Week 5 (29th → month end): '+_ptsTxt(Math.abs(PTS.targetWeek))+' only if you have achieved your monthly target. Not achieved → 0 — no minus marking. Settled on the last day of each week. No monthly target set → no points'],
+                ['Weekly bill sales target (auto)','weeks 1–4: your weekly target = your monthly bill-sales target ÷ 4; achieve it within that week (bill sales of orders Complete / Installation Done) → '+_ptsTxt(Math.abs(PTS.targetWeek))+'. Week 5 (29th → month end) only: '+_ptsTxt(Math.abs(PTS.targetWeek))+' if your total bill sales for the entire month reach 100% of your monthly target, else no points (a 28-day month has no week 5). Not achieved → 0 — no minus marking. Settled on the last day of each week. No monthly target set → no points'],
                 ['Team bill sales target','team weekly target = the sum of its players\' monthly targets ÷ 4 (weeks 1–4); in week 5 the team is measured on month-to-date bill sales against its full monthly target'],
                 ['Target ± points (manual)','the admin can also add or deduct extra points'],
                 ['Overdue delivery (auto)',_ptsTxt(-Math.abs(PTS.overdueDelivery))+' per order whose delivery date has passed and is not yet Scheduled / Delivered / Installation Done'],
