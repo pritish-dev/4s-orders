@@ -31,7 +31,7 @@ var OPS_SHEET_ID    = '12RtOVqlOicoGlF2oLRBv3wB9eeludiz08AFKbhPcNqs';
 // CRM spreadsheet ("B2C FRANCHISE APP ORDER DETAILS 26-27") — one row per ordered item
 var CRM_SHEET_ID    = '1wFpK-WokcZB6k1vzG7B6JO5TdGHrUwdgvVm_-UQse54';
 var CRM_TAB_NAME    = 'B2C FRANCHISE APP ORDER DETAILS 26-27';
-var SCRIPT_VERSION  = 'v89';   // bump this whenever you redeploy
+var SCRIPT_VERSION  = 'v90';   // bump this whenever you redeploy
 // MIS_Daily tab (in the OPS sheet) — Godrej MIS committed-stock feed, imported by
 // the CRM dashboard (godrej-crm-streamlit) from the daily Godrej MIS e-mail.
 // Keyed by SO_NO (= the order's WON / Godrej SO number).
@@ -5505,7 +5505,10 @@ function handleLeagueGet(p) {
     // Admin revisions of minus points, one property per month (LEAGUE_NEGREV_yyyy-mm):
     // { 'yyyy-mm-dd' (week start): { target: { NAME: pts }, disc: { NAME: { overdue, pendingWon, misOpen } }, ...By/At } }
     var negRevisions = _leagueNegRevAll(props);
-    return { ok: true, negWeeks: negWeeks, billGodown: billGodown, negRevisions: negRevisions, scores: rows, monthlyTarget: target, weeklyTarget: wTarget, salesmanOfMonth: som, rosters: rosters, points: points, removedPlayers: removedPlayers, somPublished: somPublished, somWeights: somWeights, targetWeeks: targetWeeks, disciplineWeeks: disciplineWeeks, scriptVersion: SCRIPT_VERSION };
+    // Weeks an admin closed early on their last day: { 'yyyy-mm-dd' (week start): { by, at } }.
+    var closedWeeks = {};
+    try { closedWeeks = JSON.parse(props.getProperty('LEAGUE_CLOSED_WEEKS') || '{}') || {}; } catch (e) { closedWeeks = {}; }
+    return { ok: true, negWeeks: negWeeks, billGodown: billGodown, negRevisions: negRevisions, closedWeeks: closedWeeks, scores: rows, monthlyTarget: target, weeklyTarget: wTarget, salesmanOfMonth: som, rosters: rosters, points: points, removedPlayers: removedPlayers, somPublished: somPublished, somWeights: somWeights, targetWeeks: targetWeeks, disciplineWeeks: disciplineWeeks, scriptVersion: SCRIPT_VERSION };
   } catch (e) { return { ok: false, error: e.message }; }
 }
 
@@ -5753,6 +5756,22 @@ function handleLeagueSaveConfig(body) {
       if (nOn === true || nOn === false) negMap[nwk] = nOn; else delete negMap[nwk];
       props.setProperty('LEAGUE_NEG_WEEKS', JSON.stringify(negMap));
       _appendLog(by, '', 'LEAGUE_NEG_WEEK', nwk + ' minus points ' + (nOn === true ? 'ON' : nOn === false ? 'OFF' : 'default'));
+    }
+    // Close a league week early (on its last day) instead of at midnight. ADMIN ONLY.
+    // body.closeWeek = { week: 'yyyy-mm-dd' (week start) }
+    if (body && body.closeWeek && typeof body.closeWeek === 'object') {
+      if (role !== 'admin') return { ok: false, error: 'Only an admin can close a week.' };
+      var cwk = String(body.closeWeek.week || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(cwk) || (Number(cwk.slice(8, 10)) - 1) % 7 !== 0) return { ok: false, error: 'Invalid league week.' };
+      var ctz = Session.getScriptTimeZone() || 'Asia/Kolkata';
+      var cdim = new Date(Number(cwk.slice(0, 4)), Number(cwk.slice(5, 7)), 0).getDate();
+      var cwe = cwk.slice(0, 8) + ('0' + Math.min(Number(cwk.slice(8, 10)) + 6, cdim)).slice(-2);
+      if (cwe > _fmtDate(new Date(), ctz, 'yyyy-MM-dd')) return { ok: false, error: 'A week can only be closed on its last day.' };
+      var closedMap = {};
+      try { closedMap = JSON.parse(props.getProperty('LEAGUE_CLOSED_WEEKS') || '{}') || {}; } catch (e) { closedMap = {}; }
+      if (!closedMap[cwk]) closedMap[cwk] = { by: by, at: _fmtDate(new Date(), ctz, 'yyyy-MM-dd HH:mm:ss') };
+      props.setProperty('LEAGUE_CLOSED_WEEKS', JSON.stringify(closedMap));
+      _appendLog(by, '', 'LEAGUE_CLOSE_WEEK', cwk);
     }
     // Bill sales — include "Delivery at Godown" orders. ADMIN ONLY. body.billGodown = true | false
     if (body && (body.billGodown === true || body.billGodown === false)) {

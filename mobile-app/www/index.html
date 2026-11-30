@@ -4113,7 +4113,7 @@ function App() {
     try {
       const res = await apiGet('leagueScores', {}, 30000, 2);
       if (res && res.ok) {
-        const data = { scores: res.scores || [], monthlyTarget: Number(res.monthlyTarget)||0, weeklyTarget: Number(res.weeklyTarget)||0, salesmanOfMonth: res.salesmanOfMonth || '', rosters: (res.rosters && typeof res.rosters==='object') ? res.rosters : {}, points: (res.points && typeof res.points==='object') ? res.points : {}, removedPlayers: (res.removedPlayers && typeof res.removedPlayers==='object') ? res.removedPlayers : {}, somPublished: (res.somPublished && typeof res.somPublished==='object') ? res.somPublished : {}, somWeights: (res.somWeights && typeof res.somWeights==='object') ? res.somWeights : {}, targetWeeks: (res.targetWeeks && typeof res.targetWeeks==='object') ? res.targetWeeks : {}, disciplineWeeks: (res.disciplineWeeks && typeof res.disciplineWeeks==='object') ? res.disciplineWeeks : {}, negWeeks: (res.negWeeks && typeof res.negWeeks==='object') ? res.negWeeks : {}, negRevisions: (res.negRevisions && typeof res.negRevisions==='object') ? res.negRevisions : {}, billGodown: res.billGodown===true };
+        const data = { scores: res.scores || [], monthlyTarget: Number(res.monthlyTarget)||0, weeklyTarget: Number(res.weeklyTarget)||0, salesmanOfMonth: res.salesmanOfMonth || '', rosters: (res.rosters && typeof res.rosters==='object') ? res.rosters : {}, points: (res.points && typeof res.points==='object') ? res.points : {}, removedPlayers: (res.removedPlayers && typeof res.removedPlayers==='object') ? res.removedPlayers : {}, somPublished: (res.somPublished && typeof res.somPublished==='object') ? res.somPublished : {}, somWeights: (res.somWeights && typeof res.somWeights==='object') ? res.somWeights : {}, targetWeeks: (res.targetWeeks && typeof res.targetWeeks==='object') ? res.targetWeeks : {}, disciplineWeeks: (res.disciplineWeeks && typeof res.disciplineWeeks==='object') ? res.disciplineWeeks : {}, negWeeks: (res.negWeeks && typeof res.negWeeks==='object') ? res.negWeeks : {}, negRevisions: (res.negRevisions && typeof res.negRevisions==='object') ? res.negRevisions : {}, billGodown: res.billGodown===true, closedWeeks: (res.closedWeeks && typeof res.closedWeeks==='object') ? res.closedWeeks : {} };
         setLeague(data);
         localStorage.setItem('4s_league', JSON.stringify(data));
         return data;
@@ -5134,6 +5134,12 @@ function leagueWeekDays(ws){
   return Math.min(d+6, _daysInMonth(y,m))-d+1;
 }
 function leagueNegDefault(ws){ return leagueWeekDays(ws)>=7; }
+// A league week is live until midnight of its last day. An admin can close it
+// early on that last day (league.closedWeeks[weekStart]); a closed week is
+// decided at once and its points are applied right away.
+function leagueWeekClosed(league, wk, today){
+  return wk.endISO < today || !!(((league&&league.closedWeeks)||{})[wk.startISO]);
+}
 function leagueNegOn(league, ws){
   const o=((league&&league.negWeeks)||{})[ws];
   return (o===true||o===false) ? o : leagueNegDefault(ws);
@@ -5451,7 +5457,7 @@ function computeMonth(orders, league, mo, leadMap, bill){
   const today  = _todayISO();
   const weekResults = mo.weeks.map(wk=>{
     const std = computeWeek(orders, league, teams, wk, leadMap, bill);
-    const done    = wk.endISO   < today;   // battle finished → result locked
+    const done    = leagueWeekClosed(league, wk, today);   // battle finished (or closed by the admin) → result locked
     const started = wk.startISO <= today;
     return { wk, std, done, started, winner: done ? std.leader : null, leader: std.leader };
   });
@@ -5748,7 +5754,13 @@ function LeagueScreen({ctx}) {
   useEffect(()=>{ setWeekSel(null); },[monthOff]); // reset the pick when the month changes
   const selWeek = mo.weeks.find(w=>w.idx===selIdx) || mo.weeks[0];
   const wstd    = computeWeek(orders, league, teams, selWeek, leadMap, moBill);
-  const decided = selWeek.endISO < today;          // battle is over → result locked
+  const decided = leagueWeekClosed(league, selWeek, today);   // battle is over (or closed by the admin) → result locked
+  const weekClosedEarly = !!(((league&&league.closedWeeks)||{})[selWeek.startISO]) && selWeek.endISO>=today;
+  const [closeBusy,setCloseBusy] = useState(false);
+  async function closeWeekNow(){
+    if(!window.confirm('Close Week '+selWeek.idx+' ('+selWeek.range+') now?\n\nThe result is locked and the weekly target points and order deductions are applied right away, instead of at midnight.')) return;
+    setCloseBusy(true); await doSaveLeagueConfig({ closeWeek:{ week:selWeek.startISO } }); setCloseBusy(false);
+  }
   const [a,b]   = wstd.teams;
   const [wa,wb] = mstd.wins;                        // weeks-won tally (per team)
 
@@ -5771,7 +5783,7 @@ function LeagueScreen({ctx}) {
     for(let off=0; off>-36; off--){
       const m=leagueMonth(off);
       if(m.endISO<TARGET_WEEKS_FROM) break;
-      m.weeks.forEach(w=>{ if(w.startISO>=TARGET_WEEKS_FROM && w.endISO<=todayISO && !tw[w.startISO]) (pending[m.monthKey]=pending[m.monthKey]||{m,weeks:[]}).weeks.push(w); });
+      m.weeks.forEach(w=>{ if(w.startISO>=TARGET_WEEKS_FROM && leagueWeekClosed(league, w, todayISO) && !tw[w.startISO]) (pending[m.monthKey]=pending[m.monthKey]||{m,weeks:[]}).weeks.push(w); });
     }
     const out={};
     Object.keys(pending).forEach(mk=>{
@@ -5792,7 +5804,7 @@ function LeagueScreen({ctx}) {
     const keys=Object.keys(out); if(!keys.length) return;
     keys.forEach(k=>settleTried.current[k]=1);
     ctx.doSettleTargetWeeks(out);
-  },[canEdit, league&&league.targetWeeks, monthTargets, freshTargets, freshOps, soIdx, billGodown]);
+  },[canEdit, league&&league.targetWeeks, league&&league.closedWeeks, monthTargets, freshTargets, freshOps, soIdx, billGodown]);
   // The selected week's target result: the stored one once settled, otherwise live.
   const selSettled = ((league&&league.targetWeeks)||{})[selWeek.startISO] || null;
   const selTargetRows = (()=>{
@@ -5819,7 +5831,7 @@ function LeagueScreen({ctx}) {
       if(m.endISO<DISCIPLINE_FROM) break;
       const teamsM=leagueTeamsFor(league, m.monthKey);
       m.weeks.forEach(w=>{
-        if(w.startISO<DISCIPLINE_FROM || w.endISO>todayISO || dw[w.startISO] || discTried.current[w.startISO]) return;
+        if(w.startISO<DISCIPLINE_FROM || !leagueWeekClosed(league, w, todayISO) || dw[w.startISO] || discTried.current[w.startISO]) return;
         const players={};
         teamsM.forEach(t=>t.players.forEach(pl=>{
           const d=leagueDisciplineOrders(orders, mis, pl.match, w.endISO);
@@ -5831,7 +5843,7 @@ function LeagueScreen({ctx}) {
     const keys=Object.keys(out); if(!keys.length) return;
     keys.forEach(k=>discTried.current[k]=1);
     ctx.doSettleDisciplineWeeks(out);
-  },[canEdit, league&&league.disciplineWeeks, freshOps, orders, mis]);
+  },[canEdit, league&&league.disciplineWeeks, league&&league.closedWeeks, freshOps, orders, mis]);
   // The selected week's deductions: the stored ones once settled, otherwise a
   // live preview (as of today, or the week's last day if that has passed).
   const discSettled = ((league&&league.disciplineWeeks)||{})[selWeek.startISO] || null;
@@ -6154,8 +6166,18 @@ function LeagueScreen({ctx}) {
         <div style={{padding:'6px 16px 4px'}}>
           <div style={{display:'flex',alignItems:'baseline',justifyContent:'space-between',margin:'2px 2px 8px'}}>
             <div style={{fontSize:13,fontWeight:900,color:T.ink}}>Week {selWeek.idx} <span style={{fontSize:11,fontWeight:600,color:T.ink4}}>· {selWeek.range}</span></div>
-            <div style={{fontSize:10,fontWeight:800,letterSpacing:.5,color:decided?T.green:(selWeek.startISO<=today?'#e07b1a':T.ink4)}}>{decided?'RESULT LOCKED':(selWeek.startISO<=today?'IN PROGRESS':'UPCOMING')}</div>
+            <div style={{fontSize:10,fontWeight:800,letterSpacing:.5,color:decided?T.green:(selWeek.startISO<=today?'#e07b1a':T.ink4)}}>{decided?(weekClosedEarly?'CLOSED BY ADMIN':'RESULT LOCKED'):(selWeek.startISO<=today?'LIVE TILL MIDNIGHT':'UPCOMING')}</div>
           </div>
+          {isAdmin&&!decided&&selWeek.startISO<=today&&(
+            <div style={{display:'flex',alignItems:'center',gap:10,background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,padding:'8px 12px',marginBottom:8}}>
+              <div style={{flex:1,minWidth:0,fontSize:10,color:T.ink4,lineHeight:1.45}}>
+                {selWeek.endISO===today?'Last day — the week stays live until midnight. Close it now to lock the result and apply the points.':'The week can be closed early on its last day ('+selWeek.range.split(' – ')[1]+').'}
+              </div>
+              <button onClick={closeWeekNow} disabled={closeBusy||selWeek.endISO!==today} style={{flexShrink:0,fontSize:11,fontWeight:800,padding:'7px 10px',borderRadius:8,border:'none',background:selWeek.endISO===today?T.ink:(T.line||'#ccc'),color:'#fff',cursor:(closeBusy||selWeek.endISO!==today)?'default':'pointer',opacity:closeBusy?.6:1,whiteSpace:'nowrap'}}>
+                {closeBusy?'Closing…':'🔒 Close week'}
+              </button>
+            </div>
+          )}
           {wstd.leader ? (
             <div style={{borderRadius:12,padding:'10px 14px',background:wstd.leader.grad,color:'#fff',display:'flex',alignItems:'center',gap:12}}>
               <div style={{fontSize:24}}>{decided?'🏆':'🔥'}</div>
@@ -6283,7 +6305,7 @@ function LeagueScreen({ctx}) {
             <div style={{fontSize:10,fontWeight:800,color:T.ink4,letterSpacing:1.2,margin:'6px 2px'}}>WEEKLY SALES TARGET · WEEK {selWeek.idx}</div>
             <div style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,overflow:'hidden'}}>
               <div style={{fontSize:10,color:T.ink4,padding:'8px 12px',borderBottom:`1px solid ${T.line}`,lineHeight:1.5}}>
-                {selSettled?('✅ Settled '+String(selSettled.at||'').slice(0,10)+' — final.'):(selWeek.endISO<=today?'⏳ Last day of the week — points are applied when a manager/admin opens the league.':'Live — points are applied once, on '+selWeek.range.split(' – ')[1]+' (last day of the week).')} {selWeek.idx>=5?<>100% of the monthly target achieved (total bill sales for the entire month) → <b style={{color:T.ok}}>+{Math.abs(PTS.targetWeek)}</b></>:<>Weekly target (monthly ÷ 4) met in the week → <b style={{color:T.ok}}>+{Math.abs(PTS.targetWeek)}</b></>} · not met → <b>0</b> (no minus). Achieved = bill sales of orders that are Complete (Installation Done){billGodown?' or at the godown':''}.
+                {selSettled?('✅ Settled '+String(selSettled.at||'').slice(0,10)+' — final.'):(decided?'⏳ Week closed — points are applied when a manager/admin opens the league.':selWeek.endISO===today?'⏳ Last day — live until midnight (or until the admin closes the week); points are applied then.':'Live — points are applied once, on '+selWeek.range.split(' – ')[1]+' (last day of the week).')} {selWeek.idx>=5?<>100% of the monthly target achieved (total bill sales for the entire month) → <b style={{color:T.ok}}>+{Math.abs(PTS.targetWeek)}</b></>:<>Weekly target (monthly ÷ 4) met in the week → <b style={{color:T.ok}}>+{Math.abs(PTS.targetWeek)}</b></>} · not met → <b>0</b> (no minus). Achieved = bill sales of orders that are Complete (Installation Done){billGodown?' or at the godown':''}.
                 {weekRev.target&&<div style={{marginTop:3,color:T.ink3}}>✏️ Revised by admin{weekRev.targetBy?' ('+weekRev.targetBy+')':''}{weekRev.targetAt?' on '+String(weekRev.targetAt).slice(0,10):''}.</div>}
               </div>
               {canRevise&&revEdit!=='target'&&(
@@ -6341,7 +6363,7 @@ function LeagueScreen({ctx}) {
             <div style={{fontSize:10,fontWeight:800,color:T.ink4,letterSpacing:1.2,margin:'6px 2px'}}>ORDER DEDUCTIONS · WEEK {selWeek.idx}</div>
             <div style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,overflow:'hidden'}}>
               <div style={{fontSize:10,color:T.ink4,padding:'8px 12px',borderBottom:`1px solid ${T.line}`,lineHeight:1.5}}>
-                {discSettled?('✅ Applied '+String(discSettled.at||'').slice(0,10)+' — final for this week.'):(selWeek.endISO<=today?'⏳ Last day of the week — deductions are applied when a manager/admin opens the league.':'Live preview — deductions are applied on '+selWeek.range.split(' – ')[1]+' (last day of the week) for every order still open then.')} Each order: overdue delivery <b style={{color:T.bad}}>{-Math.abs(PTS.overdueDelivery)}</b> · Pending WON &gt; 24 h <b style={{color:T.bad}}>{-Math.abs(PTS.pendingWon)}</b> · MIS committed but not delivered / not fully paid <b style={{color:T.bad}}>{-Math.abs(PTS.misOpen)}</b>. Repeats every week until the order is updated. Marriage bookings are never charged for "MIS committed, not closed".
+                {discSettled?('✅ Applied '+String(discSettled.at||'').slice(0,10)+' — final for this week.'):(decided?'⏳ Week closed — deductions are applied when a manager/admin opens the league.':selWeek.endISO===today?'⏳ Last day — live until midnight (or until the admin closes the week); deductions are applied then.':'Live preview — deductions are applied on '+selWeek.range.split(' – ')[1]+' (last day of the week) for every order still open then.')} Each order: overdue delivery <b style={{color:T.bad}}>{-Math.abs(PTS.overdueDelivery)}</b> · Pending WON &gt; 24 h <b style={{color:T.bad}}>{-Math.abs(PTS.pendingWon)}</b> · MIS committed but not delivered / not fully paid <b style={{color:T.bad}}>{-Math.abs(PTS.misOpen)}</b>. Repeats every week until the order is updated. Marriage bookings are never charged for "MIS committed, not closed".
                 {weekRev.disc&&<div style={{marginTop:3,color:T.ink3}}>✏️ Revised by admin{weekRev.discBy?' ('+weekRev.discBy+')':''}{weekRev.discAt?' on '+String(weekRev.discAt).slice(0,10):''}.</div>}
               </div>
               {canRevise&&revEdit!=='disc'&&(
