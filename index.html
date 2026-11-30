@@ -5222,7 +5222,7 @@ function leagueTeamsFor(league, monthKey){
 // to the week the order was booked. A sale on the SAME day the lead was added, or
 // an order that predates the lead, does NOT convert it — no points.
 function leagueAuto(orders, matchKey, startISO, endISO, leadPhones){
-  let orderCount=0, basic=0, happyCalls=0, leadConv=0, leadDone=0;
+  let orderCount=0, basic=0, happyCalls=0, leadConv=0, leadDone=0, completed=0;
   (orders||[]).forEach(o=>{
     if(!o || o.status==='draft' || isCancelled(o)) return;   // a cancelled sale scores nothing
     if(!String(o.salesExec||'').toLowerCase().includes(matchKey)) return;
@@ -5250,13 +5250,27 @@ function leagueAuto(orders, matchKey, startISO, endISO, leadPhones){
       const cd=(/^\d{4}-\d{2}-\d{2}/.test(String(o.happyCodeDate||''))?String(o.happyCodeDate).slice(0,10):'')||iso;
       if((!startISO||cd>=startISO) && (!endISO||cd<=endISO)) leadDone++;
     }
+    // Completed order (Blue Cap): Installation Done, or a 4S order (shipped from the
+    // 4Sinteriors warehouse) once Delivered. Credited to the date it was completed
+    // (the Happy Code date), else the booking date.
+    if(leagueOrderCompleted(o)){
+      const cd=(/^\d{4}-\d{2}-\d{2}/.test(String(o.happyCodeDate||''))?String(o.happyCodeDate).slice(0,10):'')||iso;
+      if((!startISO||cd>=startISO) && (!endISO||cd<=endISO)) completed++;
+    }
     if(startISO && iso<startISO) return;
     if(endISO   && iso>endISO)   return;
     orderCount++;                                                     // orders booked (excl. B2B)
     { const sp=_channelSplit(o); basic += sp.franchise + sp.homeLockers; } // net basic (excl. 4S channel)
     if(isLead) leadConv++;                                            // lead converted on booking
   });
-  return { orderCount, basic, happyCalls, leadConv, leadDone };
+  return { orderCount, basic, happyCalls, leadConv, leadDone, completed };
+}
+// A completed order for the Blue Cap: "Installation Done" (or otherwise Completed),
+// or a 4S order whose delivery status is "Delivered".
+function leagueOrderCompleted(o){
+  if(!o || isCancelled(o)) return false;
+  if(isOrderCompleted(o)) return true;
+  return isFourSOrder(o) && /^delivered/i.test(String(o.deliveryStatus||'').trim());
 }
 // Manual scores for one player, summed across the period.
 function leagueManualSum(scores, playerName, startISO, endISO){
@@ -5313,7 +5327,11 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
   const built = teams.map(team=>{
     const players = team.players.map(pl=>{
       const auto = leagueAuto(orders, pl.match, win.startISO, win.endISO, leadMap[pl.match]);
-      auto.bill = billReady ? leagueBillOf(targetRowFor(bill.people, pl), bill, wFrom, wTo, dim) : 0;
+      const trow = billReady ? targetRowFor(bill.people, pl) : null;
+      auto.bill = trow ? leagueBillOf(trow, bill, wFrom, wTo, dim) : 0;
+      // % of the player's monthly bill-sales target achieved in this window (Orange Cap).
+      auto.billTarget = trow && trow.target>0 ? trow.target : 0;
+      auto.billPct = auto.billTarget>0 ? Math.round(auto.bill/auto.billTarget*1000)/10 : null;
       const man  = leagueManualSum(scores, pl.name, win.startISO, win.endISO);
       const disc = discOf(pl.name);
       const pts = auto.orderCount*PTS.salesConv
@@ -5340,15 +5358,17 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
   // Individual awards over this window (used for the monthly caps).
   const everyPlayer = [];
   built.forEach(t=>t.players.forEach(p=>everyPlayer.push({ ...p, team:t })));
-  const orangeCap = everyPlayer.slice().sort((a,b)=>b.auto.basic-a.auto.basic)[0];
-  const purpleCap = everyPlayer.slice().sort((a,b)=>b.auto.orderCount-a.auto.orderCount)[0];
+  // Orange Cap — highest % of the monthly bill-sales target achieved (ties → higher bill sales).
+  const orangeCap = everyPlayer.filter(p=>p.auto.billPct!=null).sort((a,b)=>(b.auto.billPct-a.auto.billPct)||(b.auto.bill-a.auto.bill))[0];
+  // Blue Cap — most completed orders (Installation Done; 4S orders once Delivered).
+  const blueCap = everyPlayer.slice().sort((a,b)=>(b.auto.completed-a.auto.completed)||(b.auto.bill-a.auto.bill))[0];
   const leader = built[0].total===built[1].total ? null : (built[0].total>built[1].total?built[0]:built[1]);
-  return { teams:built, weeklyTeamTarget, orangeCap:(orangeCap&&orangeCap.auto.basic>0)?orangeCap:null, purpleCap:(purpleCap&&purpleCap.auto.orderCount>0)?purpleCap:null, leader };
+  return { teams:built, weeklyTeamTarget, orangeCap:(orangeCap&&orangeCap.auto.bill>0)?orangeCap:null, blueCap:(blueCap&&blueCap.auto.completed>0)?blueCap:null, leader };
 }
 // The whole monthly season. Runs every weekly battle inside the month, tallies
 // how many weeks each team won, and crowns the month's champion (most weeks
 // won). Only weeks that have finished count towards the tally. The Orange &
-// Purple caps are decided over the ENTIRE month (the monthly run), not per week.
+// Blue caps are decided over the ENTIRE month (the monthly run), not per week.
 function computeMonth(orders, league, mo, leadMap, bill){
   leadMap = leadMap || {};
   const teams  = leagueTeamsFor(league, mo.monthKey);
@@ -5371,7 +5391,7 @@ function computeMonth(orders, league, mo, leadMap, bill){
   const capStd = computeWeek(orders, league, teams,
     { year:mo.year, month:mo.month, startISO:mo.startISO, endISO:mo.endISO, days:mo.dim }, leadMap, bill);
   return { teams, weekResults, wins, decidedWeeks, monthOver, champion,
-    orangeCap: capStd.orangeCap, purpleCap: capStd.purpleCap, monthStd: capStd };
+    orangeCap: capStd.orangeCap, blueCap: capStd.blueCap, monthStd: capStd };
 }
 
 // ── SALESMAN OF THE MONTH — points-based calculation (admin only) ──────────────
@@ -6280,24 +6300,24 @@ function LeagueScreen({ctx}) {
           </div>
         )}
 
-        {/* Awards — Orange & Purple caps are decided over the whole monthly run */}
+        {/* Awards — Orange & Blue caps are decided over the whole month (running, updated as the weekly battles go on) */}
         <div style={{padding:'4px 16px 8px'}}>
           <div style={{fontSize:10,fontWeight:800,color:T.ink4,letterSpacing:1.2,margin:'6px 2px'}}>MONTHLY HONOURS · {mo.label.toUpperCase()}</div>
           <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10}}>
             <div style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,padding:'10px 12px'}}>
               <div style={{display:'flex',alignItems:'center',gap:6}}><span style={{fontSize:16}}>🧢</span><span style={{fontSize:11,fontWeight:800,color:'#e07b1a'}}>Orange Cap</span></div>
-              <div style={{fontSize:9.5,color:T.ink4,marginTop:1}}>Highest sales this month</div>
+              <div style={{fontSize:9.5,color:T.ink4,marginTop:1}}>Highest bill-sales target achieved this month</div>
               <div style={{fontSize:14,fontWeight:900,color:T.ink,marginTop:4}}>{mstd.orangeCap?mstd.orangeCap.name:'—'}</div>
-              {mstd.orangeCap&&<div style={{fontSize:10,fontFamily:T.mono,color:T.ink3}}>{_fmtAmt(mstd.orangeCap.auto.basic)} basic</div>}
+              {mstd.orangeCap&&<div style={{fontSize:10,fontFamily:T.mono,color:T.ink3}}>{mstd.orangeCap.auto.billPct}% · {_fmtAmt(mstd.orangeCap.auto.bill)} billed</div>}
             </div>
             <div style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,padding:'10px 12px'}}>
-              <div style={{display:'flex',alignItems:'center',gap:6}}><span style={{fontSize:16}}>🧢</span><span style={{fontSize:11,fontWeight:800,color:'#8a3ffc'}}>Purple Cap</span></div>
-              <div style={{fontSize:9.5,color:T.ink4,marginTop:1}}>Most orders this month (excl. B2B)</div>
-              <div style={{fontSize:14,fontWeight:900,color:T.ink,marginTop:4}}>{mstd.purpleCap?mstd.purpleCap.name:'—'}</div>
-              {mstd.purpleCap&&<div style={{fontSize:10,fontFamily:T.mono,color:T.ink3}}>{mstd.purpleCap.auto.orderCount} orders</div>}
+              <div style={{display:'flex',alignItems:'center',gap:6}}><span style={{fontSize:16}}>🧢</span><span style={{fontSize:11,fontWeight:800,color:'#1560d0'}}>Blue Cap</span></div>
+              <div style={{fontSize:9.5,color:T.ink4,marginTop:1}}>Most completed orders this month</div>
+              <div style={{fontSize:14,fontWeight:900,color:T.ink,marginTop:4}}>{mstd.blueCap?mstd.blueCap.name:'—'}</div>
+              {mstd.blueCap&&<div style={{fontSize:10,fontFamily:T.mono,color:T.ink3}}>{mstd.blueCap.auto.completed} completed</div>}
             </div>
           </div>
-          <div style={{marginTop:8,fontSize:10,color:T.ink4,fontStyle:'italic',padding:'0 2px'}}>{mstd.monthOver?'Final caps for the month.':'Running caps — the final Orange & Purple cap holders are decided at month-end.'}</div>
+          <div style={{marginTop:8,fontSize:10,color:T.ink4,fontStyle:'italic',padding:'0 2px'}}>{mstd.monthOver?'Final caps for the month.':'Running caps — updated every week; the final Orange & Blue cap holders are decided at month-end.'}</div>
           <div style={{marginTop:10,background:'linear-gradient(100deg,#3a2a00,#7a5a00)',color:'#fff',borderRadius:10,padding:'12px 14px',display:'flex',alignItems:'center',gap:12}}>
             <span style={{fontSize:24}}>🏆</span>
             <div style={{flex:1}}>
@@ -6401,7 +6421,8 @@ function LeagueScreen({ctx}) {
                 ['Revising minus points','the admin can revise the weekly target points and order deductions of any week — locked weeks included — to correct a marking. Missed follow-up / timing / dress-code marks are corrected from "Update scores" by picking that date'],
                 ['Order deductions repeat weekly','checked on the last day of every week (7th, 14th, 21st, 28th & month end) from 1 Nov 2026 and charged to the order\'s salesperson — again every week until the order\'s status is updated'],
                 ['Salesman of the Month','decided on points — see "How the Salesman of the Month is decided" below'],
-                ['Orange & Purple cap','decided over the whole month — top sales value & most orders'],
+                ['Orange Cap','highest % of your monthly bill-sales target achieved (bill sales from the Monthly Target section, orders Complete / Installation Done only) — running through the weekly battles, final at month-end'],
+                ['Blue Cap','most completed orders in the month — orders marked Installation Done, and 4S orders marked Delivered (B2B & Free Stock excluded)'],
               ].map((r,i,arr)=>(
                 <div key={i} style={{display:'flex',gap:8,padding:'6px 0',borderBottom:i<arr.length-1?`1px solid ${T.line}`:'none'}}>
                   <span style={{flexShrink:0,width:20,height:20,borderRadius:99,background:T.ink,color:'#fff',fontSize:10,fontWeight:800,display:'flex',alignItems:'center',justifyContent:'center'}}>{i+1}</span>
