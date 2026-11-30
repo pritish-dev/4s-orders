@@ -4110,7 +4110,7 @@ function App() {
     try {
       const res = await apiGet('leagueScores', {}, 30000, 2);
       if (res && res.ok) {
-        const data = { scores: res.scores || [], monthlyTarget: Number(res.monthlyTarget)||0, weeklyTarget: Number(res.weeklyTarget)||0, salesmanOfMonth: res.salesmanOfMonth || '', rosters: (res.rosters && typeof res.rosters==='object') ? res.rosters : {}, points: (res.points && typeof res.points==='object') ? res.points : {}, removedPlayers: (res.removedPlayers && typeof res.removedPlayers==='object') ? res.removedPlayers : {}, somPublished: (res.somPublished && typeof res.somPublished==='object') ? res.somPublished : {}, somWeights: (res.somWeights && typeof res.somWeights==='object') ? res.somWeights : {}, targetWeeks: (res.targetWeeks && typeof res.targetWeeks==='object') ? res.targetWeeks : {}, disciplineWeeks: (res.disciplineWeeks && typeof res.disciplineWeeks==='object') ? res.disciplineWeeks : {} };
+        const data = { scores: res.scores || [], monthlyTarget: Number(res.monthlyTarget)||0, weeklyTarget: Number(res.weeklyTarget)||0, salesmanOfMonth: res.salesmanOfMonth || '', rosters: (res.rosters && typeof res.rosters==='object') ? res.rosters : {}, points: (res.points && typeof res.points==='object') ? res.points : {}, removedPlayers: (res.removedPlayers && typeof res.removedPlayers==='object') ? res.removedPlayers : {}, somPublished: (res.somPublished && typeof res.somPublished==='object') ? res.somPublished : {}, somWeights: (res.somWeights && typeof res.somWeights==='object') ? res.somWeights : {}, targetWeeks: (res.targetWeeks && typeof res.targetWeeks==='object') ? res.targetWeeks : {}, disciplineWeeks: (res.disciplineWeeks && typeof res.disciplineWeeks==='object') ? res.disciplineWeeks : {}, negWeeks: (res.negWeeks && typeof res.negWeeks==='object') ? res.negWeeks : {} };
         setLeague(data);
         localStorage.setItem('4s_league', JSON.stringify(data));
         return data;
@@ -5030,6 +5030,26 @@ const LEAGUE_PTS_EDITABLE = [
 //     its commit date) but not yet delivered, or not yet fully paid.
 // One order can breach more than one rule; each is charged separately.
 const DISCIPLINE_FROM = '2026-11-01';          // first league week that is charged
+// ── Minus points only in full weeks ──
+// The automatic weekly MINUS points (weekly sales target missed, order
+// deductions) are not charged in a short league week — the month's last block
+// when it has fewer than 7 days (e.g. 29–30 Nov). An admin can switch them on or
+// off for any week (league.negWeeks[weekStart] = true | false); with no switch
+// set, full weeks carry them and short weeks don't. Stored results are never
+// changed, so switching off reverts minus points already applied and switching
+// back on restores them.
+function leagueWeekDays(ws){
+  const y=Number(String(ws).slice(0,4)), m=Number(String(ws).slice(5,7))-1, d=Number(String(ws).slice(8,10));
+  if(!(y&&d>0)) return 7;
+  return Math.min(d+6, _daysInMonth(y,m))-d+1;
+}
+function leagueNegDefault(ws){ return leagueWeekDays(ws)>=7; }
+function leagueNegOn(league, ws){
+  const o=((league&&league.negWeeks)||{})[ws];
+  return (o===true||o===false) ? o : leagueNegDefault(ws);
+}
+// A settled weekly ± figure after the week's minus-points switch.
+function leagueWeekPts(league, ws, pts){ pts=Number(pts)||0; return (pts<0 && !leagueNegOn(league, ws)) ? 0 : pts; }
 const DISCIPLINE_RULES = [
   { key:'overdue',    ptsKey:'overdueDelivery', label:'Overdue delivery',  short:'Overdue' },
   { key:'pendingWon', ptsKey:'pendingWon',      label:'Pending WON > 24 h', short:'Pend. WON' },
@@ -5226,13 +5246,13 @@ function computeWeek(orders, league, teams, win, leadMap){
   // starts inside this window.
   const tWeeks = (league&&league.targetWeeks)||{};
   const targetWeekPts = name => Object.keys(tWeeks).reduce((acc,k)=>
-    (k>=win.startISO && k<=win.endISO) ? acc+(Number((((tWeeks[k]||{}).players||{})[name]||{}).pts)||0) : acc, 0);
+    (k>=win.startISO && k<=win.endISO) ? acc+leagueWeekPts(league, k, (((tWeeks[k]||{}).players||{})[name]||{}).pts) : acc, 0);
   // Settled weekly order-discipline deductions (overdue / Pending WON / MIS open).
   const dWeeks = (league&&league.disciplineWeeks)||{};
   const discOf = name => Object.keys(dWeeks).reduce((acc,k)=>{
     if(!(k>=win.startISO && k<=win.endISO)) return acc;
     const r=((dWeeks[k]||{}).players||{})[name]; if(!r) return acc;
-    DISCIPLINE_RULES.forEach(x=>acc[x.key]+=Number(r[x.key])||0); acc.pts+=Number(r.pts)||0; return acc;
+    DISCIPLINE_RULES.forEach(x=>acc[x.key]+=Number(r[x.key])||0); acc.pts+=leagueWeekPts(league, k, r.pts); return acc;
   }, { overdue:0, pendingWon:0, misOpen:0, pts:0 });
   // Each team's target for this window. An admin-set weekly target (which
   // fluctuates with the previous week's performance) wins; otherwise fall back
@@ -5656,6 +5676,12 @@ function LeagueScreen({ctx}) {
   // The selected week's deductions: the stored ones once settled, otherwise a
   // live preview (as of today, or the week's last day if that has passed).
   const discSettled = ((league&&league.disciplineWeeks)||{})[selWeek.startISO] || null;
+  // Minus points switch for the selected week (short weeks default to OFF).
+  const negOn      = leagueNegOn(league, selWeek.startISO);
+  const negDefault = leagueNegDefault(selWeek.startISO);
+  const negSet     = Object.prototype.hasOwnProperty.call((league&&league.negWeeks)||{}, selWeek.startISO);
+  const [negBusy,setNegBusy] = useState(false);
+  async function setNegWeek(on){ setNegBusy(true); await doSaveLeagueConfig({ negWeek:{ week:selWeek.startISO, on } }); setNegBusy(false); }
   const discRows = (()=>{
     if(selWeek.endISO<DISCIPLINE_FROM || selWeek.startISO>today) return null;
     const asOf = selWeek.endISO<today ? selWeek.endISO : today;
@@ -5933,6 +5959,30 @@ function LeagueScreen({ctx}) {
           <LeagueTeamCard team={b} isLeader={wstd.leader===b} decided={decided} pts={PTS}/>
         </div>
 
+        {/* Minus points for this week — admin switch (short weeks are off by default) */}
+        {(selTargetRows||discRows)&&(isAdmin || !negOn)&&(
+          <div style={{padding:'4px 16px 0'}}>
+            <div style={{background:negOn?'#fff':T.okSoft,border:`1px solid ${T.line}`,borderRadius:10,padding:'9px 12px',display:'flex',alignItems:'center',gap:10}}>
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{fontSize:12,fontWeight:800,color:T.ink}}>Minus points · Week {selWeek.idx} {negOn?<span style={{color:T.bad}}>ON</span>:<span style={{color:T.ok}}>OFF</span>}</div>
+                <div style={{fontSize:10,color:T.ink4,lineHeight:1.45,marginTop:1}}>
+                  {selWeek.days<7?(selWeek.days+'-day week — '):'Full week — '}
+                  {negSet?('set by admin (default: '+(negDefault?'on':'off')+').'):(negDefault?'minus points apply by default.':'no minus points by default (week shorter than 7 days).')}
+                  {!negOn&&' Missed weekly target and order deductions are not charged; any already applied are reverted.'}
+                </div>
+              </div>
+              {isAdmin&&(
+                <div style={{display:'flex',flexDirection:'column',gap:4,alignItems:'flex-end'}}>
+                  <button disabled={negBusy} onClick={()=>setNegWeek(!negOn)} style={{fontSize:11,fontWeight:800,padding:'6px 10px',borderRadius:8,border:'none',cursor:negBusy?'default':'pointer',background:negOn?T.ok:T.bad,color:'#fff',opacity:negBusy?.6:1,whiteSpace:'nowrap'}}>
+                    {negBusy?'Saving…':(negOn?'Turn off / revert':'Apply minus points')}
+                  </button>
+                  {negSet&&<button disabled={negBusy} onClick={()=>setNegWeek(null)} style={{fontSize:9.5,fontWeight:700,padding:0,border:'none',background:'none',color:T.ink4,textDecoration:'underline',cursor:'pointer'}}>Reset to default</button>}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Weekly sales target — auto ± points, settled once the week ends */}
         {selTargetRows&&(
           <div style={{padding:'4px 16px 8px'}}>
@@ -5950,7 +6000,11 @@ function LeagueScreen({ctx}) {
                       <div style={{fontSize:12,fontWeight:800,color:r.team.accent}}>{r.name}</div>
                       <div style={{fontSize:9.5,color:T.ink4,fontFamily:T.mono}}>{v?(_fmtAmt(v.achieved)+' of '+_fmtAmt(v.target)+(pct!=null?' · '+pct+'%':'')):'no monthly target · no points'}</div>
                     </div>
-                    {r.settled ? <span style={{fontSize:12,fontWeight:900,fontFamily:T.mono,color:r.settled.pts>=0?T.ok:T.bad}}>{r.settled.pts>0?'+':''}{r.settled.pts}</span>
+                    {r.settled ? (()=>{ const eff=leagueWeekPts(league, selWeek.startISO, r.settled.pts); return (
+                      <span style={{fontSize:12,fontWeight:900,fontFamily:T.mono,color:eff>=0?T.ok:T.bad}}>
+                        {eff!==r.settled.pts&&<span style={{textDecoration:'line-through',color:T.ink4,fontWeight:700,marginRight:4}} title="Minus points are off for this week">{r.settled.pts}</span>}
+                        {eff>0?'+':''}{eff}
+                      </span>); })()
                       : (v ? <span style={{fontSize:10,fontWeight:700,color:v.achieved>=v.target?T.ok:T.ink4}}>{v.achieved>=v.target?'on track':'below'}</span> : null)}
                   </div>
                 );
@@ -5969,6 +6023,7 @@ function LeagueScreen({ctx}) {
               </div>
               {discRows.map(r=>{
                 const v = r.settled || { overdue:r.live.overdue.length, pendingWon:r.live.pendingWon.length, misOpen:r.live.misOpen.length, pts:r.livePts };
+                const effPts = leagueWeekPts(league, selWeek.startISO, v.pts);
                 const open = discOpen===r.name;
                 const anyLive = DISCIPLINE_RULES.some(x=>r.live[x.key].length);
                 return (
@@ -5978,8 +6033,8 @@ function LeagueScreen({ctx}) {
                         <div style={{fontSize:12,fontWeight:800,color:r.team.accent}}>{r.name}{anyLive&&<span style={{fontSize:9,color:T.ink4,fontWeight:700}}> {open?'▲':'▼'}</span>}</div>
                         <div style={{fontSize:9.5,color:T.ink4,fontFamily:T.mono}}>{DISCIPLINE_RULES.map(x=>x.short+' '+(Number(v[x.key])||0)).join(' · ')}</div>
                       </div>
-                      {r.settled ? <span style={{fontSize:12,fontWeight:900,fontFamily:T.mono,color:v.pts<0?T.bad:T.ok}}>{v.pts}</span>
-                        : <span style={{fontSize:10,fontWeight:700,color:v.pts<0?T.bad:T.ok}}>{v.pts<0?(v.pts+' if not fixed'):'all clear'}</span>}
+                      {r.settled ? <span style={{fontSize:12,fontWeight:900,fontFamily:T.mono,color:effPts<0?T.bad:T.ok}}>{effPts!==v.pts&&<span style={{textDecoration:'line-through',color:T.ink4,fontWeight:700,marginRight:4}} title="Minus points are off for this week">{v.pts}</span>}{effPts}</span>
+                        : <span style={{fontSize:10,fontWeight:700,color:effPts<0?T.bad:T.ok}}>{v.pts<0?(negOn?(v.pts+' if not fixed'):'no minus this week'):'all clear'}</span>}
                     </div>
                     {open&&(
                       <div style={{padding:'0 12px 8px',fontSize:10,color:T.ink3,lineHeight:1.6}}>
