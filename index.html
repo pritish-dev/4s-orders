@@ -5358,8 +5358,8 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
   // Individual awards over this window (used for the monthly caps).
   const everyPlayer = [];
   built.forEach(t=>t.players.forEach(p=>everyPlayer.push({ ...p, team:t })));
-  // Orange Cap — highest % of the monthly bill-sales target achieved (ties → higher bill sales).
-  const orangeCap = everyPlayer.filter(p=>p.auto.billPct!=null).sort((a,b)=>(b.auto.billPct-a.auto.billPct)||(b.auto.bill-a.auto.bill))[0];
+  // Orange Cap — highest bill sales value (eligible bill sales from the Monthly Target section).
+  const orangeCap = everyPlayer.slice().sort((a,b)=>(b.auto.bill-a.auto.bill)||((b.auto.billPct||0)-(a.auto.billPct||0)))[0];
   // Blue Cap — most completed orders (Installation Done; 4S orders once Delivered).
   const blueCap = everyPlayer.slice().sort((a,b)=>(b.auto.completed-a.auto.completed)||(b.auto.bill-a.auto.bill))[0];
   const leader = built[0].total===built[1].total ? null : (built[0].total>built[1].total?built[0]:built[1]);
@@ -6306,9 +6306,9 @@ function LeagueScreen({ctx}) {
           <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10}}>
             <div style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,padding:'10px 12px'}}>
               <div style={{display:'flex',alignItems:'center',gap:6}}><span style={{fontSize:16}}>🧢</span><span style={{fontSize:11,fontWeight:800,color:'#e07b1a'}}>Orange Cap</span></div>
-              <div style={{fontSize:9.5,color:T.ink4,marginTop:1}}>Highest bill-sales target achieved this month</div>
+              <div style={{fontSize:9.5,color:T.ink4,marginTop:1}}>Highest bill sales this month</div>
               <div style={{fontSize:14,fontWeight:900,color:T.ink,marginTop:4}}>{mstd.orangeCap?mstd.orangeCap.name:'—'}</div>
-              {mstd.orangeCap&&<div style={{fontSize:10,fontFamily:T.mono,color:T.ink3}}>{mstd.orangeCap.auto.billPct}% · {_fmtAmt(mstd.orangeCap.auto.bill)} billed</div>}
+              {mstd.orangeCap&&<div style={{fontSize:10,fontFamily:T.mono,color:T.ink3}}>{_fmtAmt(mstd.orangeCap.auto.bill)} billed{mstd.orangeCap.auto.billPct!=null?' · '+mstd.orangeCap.auto.billPct+'% of target':''}</div>}
             </div>
             <div style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,padding:'10px 12px'}}>
               <div style={{display:'flex',alignItems:'center',gap:6}}><span style={{fontSize:16}}>🧢</span><span style={{fontSize:11,fontWeight:800,color:'#1560d0'}}>Blue Cap</span></div>
@@ -6421,7 +6421,7 @@ function LeagueScreen({ctx}) {
                 ['Revising minus points','the admin can revise the weekly target points and order deductions of any week — locked weeks included — to correct a marking. Missed follow-up / timing / dress-code marks are corrected from "Update scores" by picking that date'],
                 ['Order deductions repeat weekly','checked on the last day of every week (7th, 14th, 21st, 28th & month end) from 1 Nov 2026 and charged to the order\'s salesperson — again every week until the order\'s status is updated'],
                 ['Salesman of the Month','decided on points — see "How the Salesman of the Month is decided" below'],
-                ['Orange Cap','highest % of your monthly bill-sales target achieved (bill sales from the Monthly Target section, orders Complete / Installation Done only) — running through the weekly battles, final at month-end'],
+                ['Orange Cap','highest bill sales value in the month (bill sales from the Monthly Target section, orders Complete / Installation Done only) — running through the weekly battles, final at month-end'],
                 ['Blue Cap','most completed orders in the month — orders marked Installation Done, and 4S orders marked Delivered (B2B & Free Stock excluded)'],
               ].map((r,i,arr)=>(
                 <div key={i} style={{display:'flex',gap:8,padding:'6px 0',borderBottom:i<arr.length-1?`1px solid ${T.line}`:'none'}}>
