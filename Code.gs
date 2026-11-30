@@ -31,7 +31,7 @@ var OPS_SHEET_ID    = '12RtOVqlOicoGlF2oLRBv3wB9eeludiz08AFKbhPcNqs';
 // CRM spreadsheet ("B2C FRANCHISE APP ORDER DETAILS 26-27") — one row per ordered item
 var CRM_SHEET_ID    = '1wFpK-WokcZB6k1vzG7B6JO5TdGHrUwdgvVm_-UQse54';
 var CRM_TAB_NAME    = 'B2C FRANCHISE APP ORDER DETAILS 26-27';
-var SCRIPT_VERSION  = 'v91';   // bump this whenever you redeploy
+var SCRIPT_VERSION  = 'v92';   // bump this whenever you redeploy
 // MIS_Daily tab (in the OPS sheet) — Godrej MIS committed-stock feed, imported by
 // the CRM dashboard (godrej-crm-streamlit) from the daily Godrej MIS e-mail.
 // Keyed by SO_NO (= the order's WON / Godrej SO number).
@@ -5109,8 +5109,10 @@ var _MONTH_NAMES = ['JANUARY','FEBRUARY','MARCH','APRIL','MAY','JUNE','JULY','AU
 function _mtKey(v) { return String(v == null ? '' : v).toUpperCase().replace(/[^A-Z0-9]/g, ''); }
 function _mtNum(v) {
   if (typeof v === 'number') return v;
-  var n = parseFloat(String(v == null ? '' : v).replace(/[^0-9.\-]/g, ''));
-  return isNaN(n) ? 0 : n;
+  var s = String(v == null ? '' : v).trim();
+  var neg = /^\(.*\)$/.test(s);                      // (1,234.00) → −1234 (credit note style)
+  var n = parseFloat(s.replace(/[^0-9.\-]/g, ''));
+  return isNaN(n) ? 0 : (neg ? -Math.abs(n) : n);
 }
 // Index of the first header whose normalised text equals one of `keys`
 // (or, failing that, contains one of them).
@@ -5157,7 +5159,9 @@ function handleMonthlyTargets(p) {
   function person(rawName) {
     var name = String(rawName || '').trim().replace(/\s+/g, ' ');
     if (!name) return null;
-    var key = name.toUpperCase().split(' ')[0].replace(/[^A-Z]/g, '');
+    // Key = the first word that has letters ("1. SWATI DAS" → SWATI, "B.SWATI" → BSWATI).
+    var words = name.toUpperCase().split(' ').map(function (w) { return w.replace(/[^A-Z]/g, ''); }).filter(String);
+    var key = words[0] || '';
     if (!key) return null;
     if (!people[key]) people[key] = { key: key, name: name.toUpperCase(), target: 0, targetLakh: 0, hasTarget: false, invoiced: 0, orders: 0, weekly: {}, lines: [], _so: {} };
     return people[key];
@@ -5215,21 +5219,42 @@ function handleMonthlyTargets(p) {
         var cSO   = _mtCol(hk, ['SALESORDERNO', 'SALESORDERNUMBER', 'SONO', 'SALESORDER']);
         // Invoice date → lets the league split achievement into its 7-day weeks.
         var cDate = _mtCol(hk, ['INVOICEDATE', 'INVDATE', 'BILLDATE', 'DATE']);
+        var cInv  = _mtCol(hk, ['INVOICENO', 'INVOICENUMBER', 'INVNO', 'BILLNO', 'BILLNUMBER', 'DOCUMENTNO']);
         invoiceDated = cDate >= 0;
         invoiceHasSO = cSO >= 0;
         if (cExec < 0) {
           invoiceError = '"' + invoiceTab + '" has no Sales Executive Name column.';
         } else {
+          // Every bill row is counted so the total matches the sheet. A row whose
+          // Sales Executive cell is blank (e.g. the 2nd+ item line of a multi-item
+          // invoice, or a merged cell) takes the executive / SO No / date of the row
+          // above when it belongs to the same invoice; otherwise it is shown under
+          // UNASSIGNED instead of being silently dropped. Totals rows are skipped.
+          var last = { inv: '', exec: '', so: '', date: '' };
           for (var i = hRow + 1; i < vals.length; i++) {
             var row = vals[i];
-            if (/^\s*(GRAND\s*)?TOTAL/i.test(String(row[cExec] || ''))) continue;   // totals row
-            var pr = person(row[cExec]);
-            if (!pr) continue;                                       // blank row
+            if (row.some(function (c) { return typeof c === 'string' && /^\s*(GRAND\s*|SUB\s*)?TOTAL\b/i.test(c); })) continue;   // totals row
             var amt = _mtNum(row[cTax]);
+            var inv = cInv >= 0 ? String(row[cInv] == null ? '' : row[cInv]).trim() : '';
+            var execRaw = String(row[cExec] == null ? '' : row[cExec]).trim();
+            var sameInv = !!inv && inv === last.inv;
+            if (!execRaw) {
+              if (!amt) continue;                                    // blank row
+              var hasDate = cDate >= 0 && String(row[cDate] == null ? '' : row[cDate]).trim() !== '';
+              if (sameInv && last.exec) execRaw = last.exec;                       // continuation line of the same bill
+              else if (cInv < 0 && !hasDate && last.exec) execRaw = last.exec;     // no invoice-no column: an undated line continues the bill above
+              else if (inv || hasDate) execRaw = 'UNASSIGNED';                     // a real bill with no executive
+              else continue;
+            }
+            var pr = person(execRaw);
+            if (!pr) pr = person('UNASSIGNED');
             pr.invoiced += amt;
-            var dd = cDate >= 0 ? dayInMonth(row[cDate]) : 0;
+            var dateCell = (cDate >= 0 && String(row[cDate] == null ? '' : row[cDate]).trim()) ? row[cDate] : (sameInv ? last.date : '');
+            var dd = dateCell ? dayInMonth(dateCell) : 0;
             if (dd) { var wk = Math.floor((dd - 1) / 7) + 1; pr.weekly[wk] = (pr.weekly[wk] || 0) + amt; }
             var so = cSO >= 0 ? String(row[cSO] == null ? '' : row[cSO]).trim() : '';
+            if (!so && sameInv) so = last.so;
+            if (inv || execRaw) last = { inv: inv || last.inv, exec: execRaw, so: so, date: dateCell };
             if (so) pr._so[so] = 1;
             // One line per invoice row: [Sales Order No, day of month (0 = no date), taxable value].
             // The 4S Premier League matches the SO No to the order's WON and counts the
