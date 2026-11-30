@@ -5984,13 +5984,14 @@ function LeagueScreen({ctx}) {
       return { best, names: rows.filter(p=>val(p)===best).map(p=>p.name), all: vs.every(v=>v===best) };
     };
     const d = moTgt.data;
-    // Achieved = the total bill sales (taxable value invoiced, Monthly Target section)
-    // of every Strikers + Titans player — all bills, Delivery at Godown included.
-    let target=0, achieved=0; const seen={};
+    // Target = the league players' monthly targets. Achieved = the ENTIRE bill sales
+    // of the month (taxable value invoiced, every row of the Monthly Target section,
+    // Delivery at Godown included) — the same total as the Monthly Target screen.
+    let target=0; const seen={};
     ps.forEach(p=>{ const tr = d ? targetRowFor(d.people, p) : null; if(!tr || seen[tr.key||tr.name]) return;
       seen[tr.key||tr.name]=1;
-      if(tr.target>0) target += tr.target;
-      achieved += Number(tr.invoiced)||0; });
+      if(tr.target>0) target += tr.target; });
+    const achieved = ((d&&d.people)||[]).reduce((s2,r)=>s2+(Number(r.invoiced)||0),0);
     const manNeg = p => (Number(p.man.followupMissed)||0)+(Number(p.man.timingPenalty)||0)+(Number(p.man.dressCode)||0);
     const ordNeg = p => DISCIPLINE_RULES.reduce((s2,x)=>s2+(Number(p.disc[x.key])||0),0);
     const negPts = p => Math.abs((Number(p.man.followupMissed)||0)*PTS.followupMissed + (Number(p.man.timingPenalty)||0)*PTS.timingPenalty + (Number(p.man.dressCode)||0)*PTS.dressCode) + Math.abs(Number(p.disc.pts)||0);
@@ -6011,7 +6012,7 @@ function LeagueScreen({ctx}) {
     const nm=x=>x.names.join(' & ');
     const rows=[
       ['Monthly Bill Sales Target', S.target>0?_lakhPdf(S.target):'-', ''],
-      ['Achieved Bill Sales', _lakhPdf(S.achieved)+(S.pct!=null?'  ('+S.pct+'%)':''), 'incl. Delivery at Godown orders'],
+      ['Achieved Bill Sales', _lakhPdf(S.achieved)+(S.pct!=null?'  ('+S.pct+'%)':''), 'Entire showroom bill sales, incl. Delivery at Godown'],
       ['Score line (weeks won)', wa.team.name+'  '+wa.weeks+' - '+wb.weeks+'  '+wb.team.name, S.ties?S.ties+' week(s) tied':''],
       ['Champions of the Month', mstd.champion?mstd.champion.name:'Tied - no champion', ''],
       ['Orange Cap', mstd.orangeCap?mstd.orangeCap.name:'-', mstd.orangeCap?'Highest bill sales: '+_lakhPdf(mstd.orangeCap.auto.bill):'Highest bill sales'],
@@ -6269,7 +6270,7 @@ function LeagueScreen({ctx}) {
                 <div style={{fontSize:16,fontWeight:900}}>{mo.label} · all weeks closed</div>
               </div>
               <Row icon="🎯" label="Monthly bill sales target" value={S.target>0?_fmtAmt(S.target):'—'}/>
-              <Row icon="🧾" label="Achieved bill sales" sub="incl. Delivery at Godown orders" value={_fmtAmt(S.achieved)+(S.pct!=null?' · '+S.pct+'%':'')} color={S.pct!=null&&S.pct>=100?T.ok:T.ink}/>
+              <Row icon="🧾" label="Achieved bill sales" sub="entire showroom bill sales · incl. Delivery at Godown" value={_fmtAmt(S.achieved)+(S.pct!=null?' · '+S.pct+'%':'')} color={S.pct!=null&&S.pct>=100?T.ok:T.ink}/>
               <Row icon="🏏" label="Score line" sub={'weeks won'+(S.ties?' · '+S.ties+' tied':'')} value={<span>{ta.team.name.replace('4S ','')} <span style={{fontFamily:T.mono}}>{ta.weeks} – {tb.weeks}</span> {tb.team.name.replace('4S ','')}</span>}/>
               <Row icon="🏆" label="Champions of the month" value={mstd.champion?mstd.champion.name:'Tied — no champion'} color={mstd.champion?mstd.champion.accent:T.ink3}/>
               <Row icon="🧢" label="Orange Cap" sub="highest bill sales" value={mstd.orangeCap?<>{mstd.orangeCap.name}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{_fmtAmt(mstd.orangeCap.auto.bill)}</div></>:'—'} color="#e07b1a"/>
