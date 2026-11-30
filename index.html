@@ -5488,6 +5488,57 @@ function computeSOM(players, people, W, bill){
 function _lakh(n){ return '₹'+((Number(n)||0)/100000).toFixed(2)+' L'; }
 // Open WhatsApp with a prepared message (the user picks the chat / group).
 function _waShareText(text){ try { window.open('https://wa.me/?text='+encodeURIComponent(text), '_blank'); } catch(e) {} }
+// Amount in lakh for PDFs (the built-in PDF font has no ₹ glyph).
+function _lakhPdf(n){ return 'Rs. '+((Number(n)||0)/100000).toFixed(2)+' L'; }
+// A clean one-table A4 PDF report. spec = { title, subtitle, cols:[{h,w,align}], rows:[[…]],
+// bold:[rowIdx…], note }. Rows break onto new pages as needed.
+function buildTablePDF(spec){
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit:'mm', format:'a4' });
+  const ml = 14, pw = 210 - ml*2, lh = 4.6;
+  let y = 18;
+  doc.setTextColor(20,20,20);
+  doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.text(String(spec.title||''), ml, y); y += 6.5;
+  if (spec.subtitle) { doc.setFont('helvetica','normal'); doc.setFontSize(9.5); doc.setTextColor(90,90,90); doc.text(String(spec.subtitle), ml, y); y += 6; }
+  const cols = spec.cols; const tw = cols.reduce((s,c)=>s+c.w,0); const scale = pw/tw;
+  const ws = cols.map(c=>c.w*scale);
+  const drawRow = (cells, opt) => {
+    doc.setFont('helvetica', opt.bold?'bold':'normal'); doc.setFontSize(opt.head?9:9.5);
+    const lines = cells.map((c,i)=>doc.splitTextToSize(String(c==null?'':c), ws[i]-3));
+    const h = Math.max(...lines.map(l=>l.length))*lh + 3;
+    if (y + h > 285) { doc.addPage(); y = 16; if (!opt.head) drawRow(cols.map(c=>c.h), { head:true, bold:true }); }
+    if (opt.head) { doc.setFillColor(18,23,58); doc.rect(ml, y, pw, h, 'F'); doc.setTextColor(255,255,255); }
+    else { if (opt.shade) { doc.setFillColor(243,243,246); doc.rect(ml, y, pw, h, 'F'); } doc.setTextColor(20,20,20); }
+    doc.setDrawColor(210,210,215); doc.setLineWidth(0.2); doc.rect(ml, y, pw, h);
+    let x = ml;
+    lines.forEach((l,i)=>{
+      const al = cols[i].align||'left';
+      const tx = al==='right' ? x+ws[i]-1.5 : x+1.5;
+      doc.text(l, tx, y+lh+0.6, { align: al==='right'?'right':'left' });
+      if (i>0) doc.line(x, y, x, y+h);
+      x += ws[i];
+    });
+    y += h;
+  };
+  drawRow(cols.map(c=>c.h), { head:true, bold:true });
+  (spec.rows||[]).forEach((r,i)=>{ const b=(spec.bold||[]).indexOf(i)>=0; drawRow(r, { bold:b, shade:b }); });
+  if (spec.note) { y += 5; doc.setFont('helvetica','italic'); doc.setFontSize(8.5); doc.setTextColor(110,110,110); doc.splitTextToSize(String(spec.note), pw).forEach(l=>{ doc.text(l, ml, y); y += 4; }); }
+  return doc;
+}
+// Share a PDF through the device share sheet (installed app → native plugin;
+// browser → Web Share with the file); otherwise download it and open WhatsApp
+// with the caption so the file can be attached.
+async function sharePdfReport(doc, fname, text, showToast){
+  try { if (await nativeSharePDF(doc, fname, text)) return; }
+  catch(e){ if(showToast) showToast('Share failed: '+_errMsg(e),'bad'); return; }
+  try {
+    const file = new File([doc.output('blob')], fname, {type:'application/pdf'});
+    if (navigator.canShare && navigator.canShare({files:[file]})) { await navigator.share({files:[file], text}); return; }
+  } catch(e){ if (e && e.name==='AbortError') return; }
+  try { doc.save(fname); } catch(e){}
+  _waShareText(text);
+  if (showToast) showToast('PDF saved — attach it in the WhatsApp chat','ok');
+}
 
 // ═══════════════════════════════════════════════════════════
 // MONTHLY TARGET — target vs invoiced achievement, per sales executive
@@ -5509,6 +5560,15 @@ function MonthlyTargetScreen({ctx}) {
   const totA = people.reduce((s2,r)=>s2+(r.invoiced||0),0);
   const totP = totT>0 ? Math.round(totA/totT*1000)/10 : null;
   const pctColor = pc => pc==null ? T.ink4 : (pc>=100 ? T.ok : (pc>=70 ? '#e07b1a' : T.bad));
+  function shareMonthlyTargetPDF(){
+    const rows = people.map(r=>[r.name, r.hasTarget?_lakhPdf(r.target):'-', _lakhPdf(r.invoiced), r.pct==null?'-':r.pct+'%']);
+    rows.push(['TOTAL', totT>0?_lakhPdf(totT):'-', _lakhPdf(totA), totP==null?'-':totP+'%']);
+    const doc = buildTablePDF({ title:'Monthly Target vs Achieved - '+mo.label, subtitle:'4S Interiors · per sales executive',
+      cols:[{h:'Sales Executive',w:40},{h:'Target',w:22,align:'right'},{h:'Achieved',w:22,align:'right'},{h:'%',w:14,align:'right'}],
+      rows, bold:[rows.length-1],
+      note:'Achieved = sum of Taxable Value per Sales Executive in '+((d&&d.invoiceTab)||'SALE INVOICE')+'. Target from '+((d&&d.targetTab)||'Incentive_Quaterly_Targets')+'.' });
+    sharePdfReport(doc, 'Monthly-Target-'+mo.monthKey+'.pdf', 'Monthly Target vs Achieved - '+mo.label, ctx.showToast);
+  }
   function monthlyTargetText(){
     const L=['🎯 *Monthly Target vs Achieved — '+mo.label+'*',''];
     people.forEach(r=>L.push('• *'+r.name+'*: Target '+(r.hasTarget?_lakh(r.target):'—')+' | Achieved '+_lakh(r.invoiced)+' | '+(r.pct==null?'—':r.pct+'%')));
@@ -5592,7 +5652,7 @@ function MonthlyTargetScreen({ctx}) {
               </table>
             </div>
           )}
-          {d && people.length>0 && <button onClick={()=>_waShareText(monthlyTargetText())} style={{width:'100%',height:38,marginTop:10,borderRadius:8,border:'none',background:'#25d366',color:'#fff',fontSize:13,fontWeight:800,cursor:'pointer'}}>Share on WhatsApp</button>}
+          {d && people.length>0 && <button onClick={shareMonthlyTargetPDF} style={{width:'100%',height:38,marginTop:10,borderRadius:8,border:'none',background:'#25d366',color:'#fff',fontSize:13,fontWeight:800,cursor:'pointer'}}>Share table (PDF) on WhatsApp</button>}
           {d && <div style={{marginTop:10,fontSize:10.5,color:T.ink4,lineHeight:1.5}}>Achieved = sum of <b>Taxable Value</b> per Sales Executive in <b>{d.invoiceTab||'SALE INVOICE - '+mo.label.split(' ')[0]}</b>. Target from <b>{d.targetTab||'Incentive_Quaterly_Targets'}</b> (in lakh).{st.loading?' Refreshing…':''}</div>}
         </div>
         <div style={{height:28}}/>
@@ -5946,6 +6006,27 @@ function LeagueScreen({ctx}) {
       ps,
     };
   })();
+  function shareMonthSummaryPDF(){
+    const S=monthSummary; if(!S) return;
+    const nm=x=>x.names.join(' & ');
+    const rows=[
+      ['Monthly Bill Sales Target', S.target>0?_lakhPdf(S.target):'-', ''],
+      ['Achieved Bill Sales', _lakhPdf(S.achieved)+(S.pct!=null?'  ('+S.pct+'%)':''), 'incl. Delivery at Godown orders'],
+      ['Score line (weeks won)', wa.team.name+'  '+wa.weeks+' - '+wb.weeks+'  '+wb.team.name, S.ties?S.ties+' week(s) tied':''],
+      ['Champions of the Month', mstd.champion?mstd.champion.name:'Tied - no champion', ''],
+      ['Orange Cap', mstd.orangeCap?mstd.orangeCap.name:'-', mstd.orangeCap?'Highest bill sales: '+_lakhPdf(mstd.orangeCap.auto.bill):'Highest bill sales'],
+      ['Blue Cap', mstd.blueCap?mstd.blueCap.name:'-', mstd.blueCap?mstd.blueCap.auto.completed+' orders closed (booked this month)':'Most orders closed (booked this month)'],
+      ['Most reviews collected', S.reviews&&S.reviews.best>0?nm(S.reviews):'-', S.reviews&&S.reviews.best>0?S.reviews.best+' reviews':''],
+      ['Most leads converted', S.leads&&S.leads.best>0?nm(S.leads):'-', S.leads&&S.leads.best>0?S.leads.best+' conversions':''],
+      ['Most correct order updates', S.updates?nm(S.updates):'No one booked 10 orders', S.updates?S.updates.best+' order deduction(s) - min. 10 orders':'min. 10 orders'],
+    ];
+    if(S.discipline&&!S.discipline.all&&S.discipline.best>0) rows.push(['Most disciplined', nm(S.discipline), S.discipline.best+' uniform / timing / follow-up mark(s)']);
+    rows.push(['Most negative marks', S.negative&&S.negative.best>0?nm(S.negative):'None', S.negative&&S.negative.best>0?'-'+S.negative.best+' pts':'']);
+    rows.push(['Salesman of the Month', somShown||'TBD', '']);
+    const doc = buildTablePDF({ title:'4S Premier League - '+mo.label, subtitle:'Month summary · '+wa.team.name+' vs '+wb.team.name,
+      cols:[{h:'Category',w:34},{h:'Result',w:36},{h:'Details',w:40}], rows, bold:[1,3] });
+    sharePdfReport(doc, '4SPL-Summary-'+mo.monthKey+'.pdf', '4S Premier League - '+mo.label+' summary', ctx.showToast);
+  }
   function monthSummaryText(){
     const S=monthSummary; if(!S) return '';
     const nm=x=>x.names.join(' & ');
@@ -6200,7 +6281,7 @@ function LeagueScreen({ctx}) {
               <Row icon="⚠️" label="Most negative marks" value={S.negative&&S.negative.best>0?<>{names(S.negative)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.bad,fontWeight:700}}>−{S.negative.best} pts</div></>:'None 🎉'} color={S.negative&&S.negative.best>0?T.bad:T.ok}/>
               <Row icon="🏅" label="Salesman of the month" value={somShown||'TBD'} color="#b8860b"/>
               <div style={{padding:'10px 12px',borderTop:`1px solid ${T.line}`}}>
-                <button onClick={()=>_waShareText(monthSummaryText())} style={{width:'100%',height:38,borderRadius:8,border:'none',background:'#25d366',color:'#fff',fontSize:13,fontWeight:800,cursor:'pointer'}}>Share summary on WhatsApp</button>
+                <button onClick={shareMonthSummaryPDF} style={{width:'100%',height:38,borderRadius:8,border:'none',background:'#25d366',color:'#fff',fontSize:13,fontWeight:800,cursor:'pointer'}}>Share summary (PDF) on WhatsApp</button>
               </div>
             </div>
           </div>); })()}
