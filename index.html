@@ -4950,7 +4950,9 @@ function leagueTargetStatus(tr, bill, w, dim, dated){
   const sd = Number(String(w.startISO).slice(8,10)), ed = Number(String(w.endISO).slice(8,10));
   const mTarget = Math.round(tr.target), mAch = leagueBillOf(tr, bill, 1, ed, dim);
   const monthRes = { target:mTarget, achieved:mAch, met: mAch>=mTarget };
-  if(idx>=5) return { monthly:true, ...monthRes, month:null };
+  // Week 5: +P strictly for 100% of the monthly target on VERIFIED bill sales —
+  // without invoice-level data (old backend) the delivery status can't be checked → no points.
+  if(idx>=5) return { monthly:true, ...monthRes, met: monthRes.met && !!bill && Array.isArray(tr.lines), unverified: !(bill && Array.isArray(tr.lines)), month:null };
   let target, achieved;
   if(dated!==false){ target = Math.round(tr.target/4); achieved = leagueBillOf(tr, bill, sd, ed, dim); }
   else { target = Math.round(tr.target*idx/4); achieved = mAch; }          // no invoice dates → month-to-date
@@ -5318,11 +5320,19 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
   const tWeeks = (league&&league.targetWeeks)||{};
   const revWeeks = (league&&league.negRevisions)||{};
   const weekKeys = src => Object.keys(src).concat(Object.keys(revWeeks).filter(k=>!src[k])).filter(k=>k>=win.startISO && k<=win.endISO);
-  const targetWeekPts = name => weekKeys(tWeeks).reduce((acc,k)=>{
+  // Week 5 is always re-checked against the current Monthly Target data: +P only
+  // when the player's bill sales for the entire month reach 100% of the monthly
+  // target (a stored week-5 result from an older rule never awards points on its own).
+  const targetWeekPts = (name, trow) => weekKeys(tWeeks).reduce((acc,k)=>{
     const rv = leagueRevTarget(league, k, name);
-    const v  = rv!==undefined ? rv : Math.max(0, Number((((tWeeks[k]||{}).players||{})[name]||{}).pts)||0);   // no minus for a missed target
+    let v = rv!==undefined ? rv : Math.max(0, Number((((tWeeks[k]||{}).players||{})[name]||{}).pts)||0);   // no minus for a missed target
+    if(rv===undefined && leagueWeekIdx({startISO:k})>=5 && bill && bill.people){
+      const st = leagueTargetStatus(trow, bill, { startISO:k, endISO:k.slice(0,8)+_pad2(dimW) }, dimW, bill.dated);
+      v = (st && st.met) ? Math.abs(Number(PTS.targetWeek)||0) : 0;
+    }
     return acc+leagueWeekPts(league, k, v);
   }, 0);
+  const dimW = _daysInMonth(win.year, win.month);
   // Settled weekly order-discipline deductions (overdue / Pending WON / MIS open).
   const dWeeks = (league&&league.disciplineWeeks)||{};
   const discOf = name => weekKeys(dWeeks).reduce((acc,k)=>{
@@ -5364,9 +5374,9 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
         + man.timingPenalty*PTS.timingPenalty
         + man.dressCode*PTS.dressCode
         + man.targetAdj                             // admin's target bonus / penalty (signed, 1 pt each)
-        + targetWeekPts(pl.name)                    // automatic weekly sales-target ± points (settled)
+        + targetWeekPts(pl.name, trow)              // automatic weekly sales-target points (settled; week 5 re-checked)
         + disc.pts;                                 // automatic weekly order-discipline deductions (settled)
-      return { ...pl, auto, man, pts, targetWeekPts: targetWeekPts(pl.name), disc };
+      return { ...pl, auto, man, pts, targetWeekPts: targetWeekPts(pl.name, trow), disc };
     });
     const teamBasic  = players.reduce((s,p)=>s+p.auto.basic,0);
     const teamBill   = players.reduce((s,p)=>s+p.auto.bill,0);   // eligible bill sales (Monthly Target section)
@@ -5711,6 +5721,15 @@ function LeagueScreen({ctx}) {
   async function closeWeekNow(){
     if(!window.confirm('Close Week '+selWeek.idx+' ('+selWeek.range+') now?\n\nThe result is locked and the weekly target points and order deductions are applied right away, instead of at midnight.')) return;
     setCloseBusy(true); await doSaveLeagueConfig({ closeWeek:{ week:selWeek.startISO } }); setCloseBusy(false);
+  }
+  // Reopen a week the admin closed early (still its last day): it goes live again
+  // until midnight and the points applied at closing are removed (re-applied at close / midnight).
+  async function reopenWeekNow(){
+    if(!window.confirm('Reopen Week '+selWeek.idx+' ('+selWeek.range+')?\n\nIt goes live again until midnight. The weekly target points and order deductions applied when it was closed are removed and applied again when you close it or at midnight.')) return;
+    setCloseBusy(true);
+    const ok = await doSaveLeagueConfig({ closeWeek:{ week:selWeek.startISO, open:true } });
+    if(ok!==false){ settleTried.current[selWeek.startISO]=0; discTried.current[selWeek.startISO]=0; }
+    setCloseBusy(false);
   }
   const [a,b]   = wstd.teams;
   const [wa,wb] = mstd.wins;                        // weeks-won tally (per team)
@@ -6119,6 +6138,14 @@ function LeagueScreen({ctx}) {
             <div style={{fontSize:13,fontWeight:900,color:T.ink}}>Week {selWeek.idx} <span style={{fontSize:11,fontWeight:600,color:T.ink4}}>· {selWeek.range}</span></div>
             <div style={{fontSize:10,fontWeight:800,letterSpacing:.5,color:decided?T.green:(selWeek.startISO<=today?'#e07b1a':T.ink4)}}>{decided?(weekClosedEarly?'CLOSED BY ADMIN':'RESULT LOCKED'):(selWeek.startISO<=today?'LIVE TILL MIDNIGHT':'UPCOMING')}</div>
           </div>
+          {isAdmin&&weekClosedEarly&&(
+            <div style={{display:'flex',alignItems:'center',gap:10,background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,padding:'8px 12px',marginBottom:8}}>
+              <div style={{flex:1,minWidth:0,fontSize:10,color:T.ink4,lineHeight:1.45}}>Closed early by admin{(((league&&league.closedWeeks)||{})[selWeek.startISO]||{}).at?' at '+String(league.closedWeeks[selWeek.startISO].at).slice(11,16):''}. You can reopen it until midnight.</div>
+              <button onClick={reopenWeekNow} disabled={closeBusy} style={{flexShrink:0,fontSize:11,fontWeight:800,padding:'7px 10px',borderRadius:8,border:`1.5px solid ${T.ink}`,background:'#fff',color:T.ink,cursor:closeBusy?'default':'pointer',opacity:closeBusy?.6:1,whiteSpace:'nowrap'}}>
+                {closeBusy?'Reopening…':'🔓 Reopen week'}
+              </button>
+            </div>
+          )}
           {isAdmin&&!decided&&selWeek.startISO<=today&&(
             <div style={{display:'flex',alignItems:'center',gap:10,background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,padding:'8px 12px',marginBottom:8}}>
               <div style={{flex:1,minWidth:0,fontSize:10,color:T.ink4,lineHeight:1.45}}>
@@ -6282,7 +6309,9 @@ function LeagueScreen({ctx}) {
                 </div>
               )}
               {selTargetRows.map(r=>{
-                const v=r.settled||r.live;
+                const w5 = selWeek.idx>=5 && !!r.live;                    // week 5: always the current monthly check
+                const v  = w5 ? r.live : (r.settled||r.live);
+                const sPts = r.settled ? (w5 ? r.live.pts : Math.max(0, Number(r.settled.pts)||0)) : null;   // no minus
                 const pct=v&&v.target>0?Math.round(v.achieved/v.target*100):null;
                 return (
                   <div key={r.name} style={{display:'flex',alignItems:'center',gap:8,padding:'7px 12px',borderBottom:`1px solid ${T.line}`}}>
@@ -6295,12 +6324,12 @@ function LeagueScreen({ctx}) {
                         {orig!=null&&orig!==eff&&<span style={{textDecoration:'line-through',color:T.ink4,fontWeight:700,marginRight:4}}>{orig}</span>}
                         {eff>0?'+':''}{eff}<span style={{fontSize:8.5,fontWeight:800,color:T.ink4,marginLeft:3}}>REV</span>
                       </span>); })()
-                    : r.settled ? (()=>{ const eff=leagueWeekPts(league, selWeek.startISO, r.settled.pts); return (
-                      <span style={{fontSize:12,fontWeight:900,fontFamily:T.mono,color:eff>=0?T.ok:T.bad}}>
-                        {eff!==r.settled.pts&&<span style={{textDecoration:'line-through',color:T.ink4,fontWeight:700,marginRight:4}} title="Minus points are off for this week">{r.settled.pts}</span>}
+                    : r.settled ? (()=>{ const eff=leagueWeekPts(league, selWeek.startISO, sPts); return (
+                      <span style={{fontSize:12,fontWeight:900,fontFamily:T.mono,color:eff>0?T.ok:T.ink4}}>
+                        {Number(r.settled.pts)!==eff&&<span style={{textDecoration:'line-through',color:T.ink4,fontWeight:700,marginRight:4}} title={w5?'Re-checked: 100% of the monthly target is required':'No minus for a missed target'}>{r.settled.pts}</span>}
                         {eff>0?'+':''}{eff}
                       </span>); })()
-                      : (v ? <span style={{fontSize:10,fontWeight:700,color:v.achieved>=v.target?T.ok:T.ink4}}>{v.achieved>=v.target?'on track':'below'}</span> : null)}
+                      : (v ? <span style={{fontSize:10,fontWeight:700,color:v.achieved>=v.target?T.ok:T.ink4}}>{v.unverified?'redeploy needed':(v.achieved>=v.target?'on track':'below')}</span> : null)}
                   </div>
                 );
               })}
