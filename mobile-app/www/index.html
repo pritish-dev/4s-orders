@@ -1389,7 +1389,7 @@ const ORDER_FIELD_LABELS = {
   happyCode:'Happy Code', happyCodeDate:'Happy Code date', slNo:'SI No', orderFormReceiptNo:'Receipt No',
   receiptNo:'Money receipt no', moneyReceipts:'Money receipts', challanNo:'Challan No', challanDate:'Challan date',
   deliveryStatus:'Delivery status', deliveredItems:'Delivered items', followUp:'Follow-up date', salesExec:'Salesperson',
-  won:'WON (Godrej SO No)', gifts:'Gifts', orderType:'Order type', dob:'Date of birth', anniversary:'Anniversary',
+  won:'WON (Godrej SO No)', gifts:'Gifts', orderType:'Order type', marriageBooking:'Marriage booking', dob:'Date of birth', anniversary:'Anniversary',
   awareness:'Lead source', purchasePattern:'Purchase pattern', purchasingFor:'Purchasing for',
   sofaWidth:'Sofa width (cm)', sofaHeight:'Sofa height (cm)', sofaDepth:'Sofa depth (cm)',
   wardrobes:'Modular furniture measurements', rooms:'Room measurements', staircaseWidth:'Staircase width (cm)',
@@ -2852,6 +2852,9 @@ const BLANK_ORDER = () => ({
   // order in the backend (see _commitGifts); kept here so they round-trip on reopen.
   gifts:[],
   orderType:'B2C', items:[],
+  // Marriage booking — a wedding order. Never charged the league's "MIS committed,
+  // not closed" minus point (delivery is held back on purpose).
+  marriageBooking:false,
   // Customer profiling (saved to sheet, not on PDF). DOB & anniversary optional.
   dob:'', anniversary:'', awareness:'', purchasePattern:[], purchasingFor:'',
   // Site measurements (sofa & modular-wardrobe dims are mandatory when such an
@@ -4110,7 +4113,7 @@ function App() {
     try {
       const res = await apiGet('leagueScores', {}, 30000, 2);
       if (res && res.ok) {
-        const data = { scores: res.scores || [], monthlyTarget: Number(res.monthlyTarget)||0, weeklyTarget: Number(res.weeklyTarget)||0, salesmanOfMonth: res.salesmanOfMonth || '', rosters: (res.rosters && typeof res.rosters==='object') ? res.rosters : {}, points: (res.points && typeof res.points==='object') ? res.points : {}, removedPlayers: (res.removedPlayers && typeof res.removedPlayers==='object') ? res.removedPlayers : {}, somPublished: (res.somPublished && typeof res.somPublished==='object') ? res.somPublished : {}, somWeights: (res.somWeights && typeof res.somWeights==='object') ? res.somWeights : {}, targetWeeks: (res.targetWeeks && typeof res.targetWeeks==='object') ? res.targetWeeks : {}, disciplineWeeks: (res.disciplineWeeks && typeof res.disciplineWeeks==='object') ? res.disciplineWeeks : {}, negWeeks: (res.negWeeks && typeof res.negWeeks==='object') ? res.negWeeks : {} };
+        const data = { scores: res.scores || [], monthlyTarget: Number(res.monthlyTarget)||0, weeklyTarget: Number(res.weeklyTarget)||0, salesmanOfMonth: res.salesmanOfMonth || '', rosters: (res.rosters && typeof res.rosters==='object') ? res.rosters : {}, points: (res.points && typeof res.points==='object') ? res.points : {}, removedPlayers: (res.removedPlayers && typeof res.removedPlayers==='object') ? res.removedPlayers : {}, somPublished: (res.somPublished && typeof res.somPublished==='object') ? res.somPublished : {}, somWeights: (res.somWeights && typeof res.somWeights==='object') ? res.somWeights : {}, targetWeeks: (res.targetWeeks && typeof res.targetWeeks==='object') ? res.targetWeeks : {}, disciplineWeeks: (res.disciplineWeeks && typeof res.disciplineWeeks==='object') ? res.disciplineWeeks : {}, negWeeks: (res.negWeeks && typeof res.negWeeks==='object') ? res.negWeeks : {}, negRevisions: (res.negRevisions && typeof res.negRevisions==='object') ? res.negRevisions : {}, billGodown: res.billGodown===true };
         setLeague(data);
         localStorage.setItem('4s_league', JSON.stringify(data));
         return data;
@@ -4127,7 +4130,7 @@ function App() {
     try {
       const res = await apiGet('monthlyTargets', { month: monthKey }, 45000, 1);
       if (res && res.ok) {
-        setMonthTargets(m=>{ const n={ ...m, [monthKey]: { loading:false, data:res, error:'' } }; try{ localStorage.setItem('4s_month_targets', JSON.stringify(n)); }catch(e){} return n; });
+        setMonthTargets(m=>{ const n={ ...m, [monthKey]: { loading:false, data:res, error:'', at:Date.now() } }; try{ localStorage.setItem('4s_month_targets', JSON.stringify(n)); }catch(e){} return n; });
         return res;
       }
       const err=(res && res.error) || 'Failed to load monthly targets';
@@ -4969,7 +4972,7 @@ const LEAGUE_TEAMS = [
 // Default point weights straight off the league rulebook. An admin can override
 // any of these from the app (the "Points system" editor); the overrides are kept
 // in the backend and merged over these defaults by leaguePts().
-const LEAGUE_PTS = { salesConv:1, review:1, happyCalling:1, teleConv:4, teleConvReview:6, leadConv:6, followupMissed:-1, timingPenalty:-1, dressCode:-1, targetWeek:5,
+const LEAGUE_PTS = { salesConv:1, review:1, happyCalling:1, teleConv:4, teleConvReview:6, leadBooked:1, leadCompleted:5, followupMissed:-1, timingPenalty:-1, dressCode:-1, targetWeek:5,
   overdueDelivery:-1, pendingWon:-1, misOpen:-1 };
 // Weekly sales-target points are settled automatically from this week onward.
 const TARGET_WEEKS_FROM = '2026-11-01';
@@ -4980,19 +4983,92 @@ const TARGET_WEEKS_FROM = '2026-11-01';
 //   • met → +P points, missed → −P points; no monthly target → no points (null)
 // If the invoice tab has no date column, it falls back to month-to-date: invoiced
 // so far vs the target pro-rated to the week's last day.
-function weeklyTargetResult(d, pl, w, dim, P){
+// `bill` (see leagueBill) filters the invoices: only bills whose order is
+// Complete (Installation Done) — or Delivery at Godown when the admin switch is
+// on — count towards the target.
+function weeklyTargetResult(d, pl, w, dim, P, bill){
   const tr = targetRowFor(d&&d.people, pl);
   if (!(tr && tr.target>0)) return null;
   P = Math.abs(Number(P)||0);
+  const sd = Number(String(w.startISO).slice(8,10)), ed = Number(String(w.endISO).slice(8,10));
   if (d.invoiceDated) {
     const target = Math.round(tr.target*w.days/dim);
-    const achieved = Number((tr.weekly||{})[w.idx])||0;
+    const achieved = leagueBillOf(tr, bill, sd, ed, dim);
     return { target, achieved, pts: achieved>=target ? P : -P };
   }
-  const endDay = Number(String(w.endISO).slice(8,10));
-  const target = Math.round(tr.target*endDay/dim);
-  const achieved = Number(tr.invoiced)||0;
+  const target = Math.round(tr.target*ed/dim);
+  const achieved = leagueBillOf(tr, bill, 1, dim, dim);
   return { target, achieved, pts: achieved>=target ? P : -P };
+}
+// ── Bill sales (Monthly Target section → league) ──────────────────────────
+// The league's weekly / monthly targets are measured on BILL SALES — the taxable
+// value invoiced per salesperson in OPS "SALE INVOICE - <Month>" (the Monthly
+// Target section) — not on the order-booking amount. An invoice counts only once
+// its order (matched by Sales Order No ↔ the order's WON / SO No) is Complete
+// (Installation Done). "Delivery at Godown" is left out unless the admin turns on
+// the godown switch (league.billGodown). Invoices whose SO No matches no order in
+// the app are not counted (their delivery status can't be verified).
+function leagueSoIndex(orders){
+  const m = new Map();
+  (orders||[]).forEach(o=>{
+    if(!o || o.status==='draft') return;
+    const add = v => String(v||'').split(/[,\s]+/).forEach(w=>{
+      w = w.trim().toUpperCase(); if(!w) return;
+      const prev = m.get(w);
+      if(!prev || (isCancelled(prev) && !isCancelled(o))) m.set(w, o);
+    });
+    add(o.won); (o.items||[]).forEach(it=>add(it && it.won));
+  });
+  return m;
+}
+function leagueBillOrderOk(o, godown){
+  if(!o || isCancelled(o)) return false;
+  if(isOrderCompleted(o)) return true;
+  return !!godown && /^delivery at godown/i.test(String(o.deliveryStatus||'').trim());
+}
+function leagueBillEligible(bill, so){
+  if(!bill || !bill.soIdx) return true;
+  return leagueBillOrderOk(bill.soIdx.get(String(so==null?'':so).trim().toUpperCase()), bill.godown);
+}
+// Bill sales of one OPS target row between two days of the month (inclusive).
+// Invoices with no date only count for the whole-month window. With an older
+// backend that sends no invoice lines, the unfiltered invoice totals are used.
+function leagueBillOf(tr, bill, fromDay, toDay, dim){
+  if(!tr) return 0;
+  const whole = fromDay<=1 && toDay>=dim;
+  if(bill && Array.isArray(tr.lines)){
+    let s = 0;
+    tr.lines.forEach(l=>{
+      const day = Number(l&&l[1])||0, amt = Number(l&&l[2])||0;
+      if(day ? (day<fromDay || day>toDay) : !whole) return;
+      if(leagueBillEligible(bill, l[0])) s += amt;
+    });
+    return Math.round(s);
+  }
+  if(whole) return Number(tr.invoiced)||0;
+  let s = 0; const wk = tr.weekly||{};
+  Object.keys(wk).forEach(k=>{ const ws=(Number(k)-1)*7+1; if(ws>=fromDay && ws<=toDay) s += Number(wk[k])||0; });
+  return s;
+}
+// ── Marriage booking ──
+// An order flagged "Marriage booking" on the order form is never charged the
+// "MIS committed, not closed" minus point (wedding orders are held back on purpose).
+function isMarriageBooking(o){
+  const v = o && o.marriageBooking;
+  return v===true || /^(yes|true|y|1)$/i.test(String(v==null?'':v).trim());
+}
+// ── Admin revisions of minus points ──
+// An admin can revise the weekly sales-target points and the order deductions of
+// any week — including locked / settled ones — to correct a marking. Stored in
+// league.negRevisions[weekStart] = { target:{NAME:pts}, disc:{NAME:{overdue,pendingWon,misOpen}} };
+// a revision overrides the automatic / settled figure for that player and week.
+function leagueRevTarget(league, ws, name){
+  const r = ((((league&&league.negRevisions)||{})[ws])||{}).target;
+  return (r && Object.prototype.hasOwnProperty.call(r, name)) ? (Number(r[name])||0) : undefined;
+}
+function leagueRevDisc(league, ws, name){
+  const r = ((((league&&league.negRevisions)||{})[ws])||{}).disc;
+  return (r && r[name] && typeof r[name]==='object') ? r[name] : undefined;
 }
 // Effective point weights = the defaults with the admin's saved overrides applied.
 function leaguePts(league){
@@ -5003,7 +5079,8 @@ function leaguePts(league){
 // The point values an admin can adjust from the app. "Conversion" (a lead that
 // books an order) leads the list; the rest of the points system follows.
 const LEAGUE_PTS_EDITABLE = [
-  { key:'leadConv',       label:'Conversion (lead → order)', hint:'auto · matched to a lead by phone' },
+  { key:'leadBooked',     label:'Lead conversion (on booking)', hint:'auto · a lead you added books an order (matched by phone)' },
+  { key:'leadCompleted',  label:'Lead conversion — installed (extra)', hint:'auto · extra once that order is Complete (Installation Done)' },
   { key:'salesConv',      label:'Sales conversion',          hint:'auto · per order booked (excl. B2B)' },
   { key:'review',         label:'Review',                    hint:'manual' },
   { key:'happyCalling',   label:'Happy calling',             hint:'auto · order with a Happy Code' },
@@ -5075,7 +5152,8 @@ function leagueDisciplineOrders(orders, mis, matchKey, asOfISO){
     // 2) Pending WON for more than 24 hours
     if(isPendingWon(o) && booked<wonCut) out.pendingWon.push(id);
     // 3) Committed in MIS but not delivered or not fully paid
-    if(isMisCommitted(o, mis)){
+    // (a Marriage booking is exempt — wedding orders are held back on purpose)
+    if(isMisCommitted(o, mis) && !isMarriageBooking(o)){
       const m=misForOrder(mis, o)||{};
       const cd=String(m.commitDate||'').slice(0,10);
       if(!(/^\d{4}-\d{2}-\d{2}$/.test(cd) && cd>asOfISO)){
@@ -5193,7 +5271,7 @@ function leagueTeamsFor(league, monthKey){
 // to the week the order was booked. A sale on the SAME day the lead was added, or
 // an order that predates the lead, does NOT convert it — no points.
 function leagueAuto(orders, matchKey, startISO, endISO, leadPhones){
-  let orderCount=0, basic=0, happyCalls=0, leadConv=0;
+  let orderCount=0, basic=0, happyCalls=0, leadConv=0, leadDone=0;
   (orders||[]).forEach(o=>{
     if(!o || o.status==='draft' || isCancelled(o)) return;   // a cancelled sale scores nothing
     if(!String(o.salesExec||'').toLowerCase().includes(matchKey)) return;
@@ -5210,16 +5288,24 @@ function leagueAuto(orders, matchKey, startISO, endISO, leadPhones){
     if(String(o.orderType||'').toUpperCase()==='B2B') return;         // B2B excluded from count AND value
     if(isFreeStock(o)) return;                                        // FREE STOCK is not business for anyone
     const iso=_toISO(o.date); if(!iso) return;
+    // Converted lead: this order's customer matches one of the player's leads AND
+    // the order was booked on a later calendar day than the lead was added. A lead
+    // added and sold on the same day (or an order that predates it) earns nothing.
+    let isLead=false;
+    if(leadPhones && leadPhones.size){ const ph=_normPhone(o.phone); if(ph && ph.length>=10 && leadPhones.has(ph)){ const ld=leadPhones.get(ph); if(!ld || iso>ld) isLead=true; } }
+    // Extra lead points once the converted order is Complete (Installation Done),
+    // credited to the week it was completed (the Happy Code date), else the booking date.
+    if(isLead && isOrderCompleted(o)){
+      const cd=(/^\d{4}-\d{2}-\d{2}/.test(String(o.happyCodeDate||''))?String(o.happyCodeDate).slice(0,10):'')||iso;
+      if((!startISO||cd>=startISO) && (!endISO||cd<=endISO)) leadDone++;
+    }
     if(startISO && iso<startISO) return;
     if(endISO   && iso>endISO)   return;
     orderCount++;                                                     // orders booked (excl. B2B)
     { const sp=_channelSplit(o); basic += sp.franchise + sp.homeLockers; } // net basic (excl. 4S channel)
-    // Converted lead: this order's customer matches one of the player's leads AND
-    // the order was booked on a later calendar day than the lead was added. A lead
-    // added and sold on the same day (or an order that predates it) earns nothing.
-    if(leadPhones && leadPhones.size){ const ph=_normPhone(o.phone); if(ph && ph.length>=10 && leadPhones.has(ph)){ const ld=leadPhones.get(ph); if(!ld || iso>ld) leadConv++; } }
+    if(isLead) leadConv++;                                            // lead converted on booking
   });
-  return { orderCount, basic, happyCalls, leadConv };
+  return { orderCount, basic, happyCalls, leadConv, leadDone };
 }
 // Manual scores for one player, summed across the period.
 function leagueManualSum(scores, playerName, startISO, endISO){
@@ -5236,7 +5322,7 @@ function leagueManualSum(scores, playerName, startISO, endISO){
 // Full computed standings for one window (a weekly battle, or the whole month
 // for the season caps). `teams` is the resolved roster for the month. `win` is
 // a {startISO,endISO,year,month,days} window.
-function computeWeek(orders, league, teams, win, leadMap){
+function computeWeek(orders, league, teams, win, leadMap, bill){
   leadMap = leadMap || {};
   const PTS = leaguePts(league);                                  // effective (admin-adjustable) point weights
   const monthlyTarget = Number(league&&league.monthlyTarget)||0;
@@ -5244,15 +5330,22 @@ function computeWeek(orders, league, teams, win, leadMap){
   const scores = (league&&league.scores)||[];
   // Settled weekly sales-target points (stored once per finished week) whose week
   // starts inside this window.
+  // An admin revision (league.negRevisions) overrides the settled figure.
   const tWeeks = (league&&league.targetWeeks)||{};
-  const targetWeekPts = name => Object.keys(tWeeks).reduce((acc,k)=>
-    (k>=win.startISO && k<=win.endISO) ? acc+leagueWeekPts(league, k, (((tWeeks[k]||{}).players||{})[name]||{}).pts) : acc, 0);
+  const revWeeks = (league&&league.negRevisions)||{};
+  const weekKeys = src => Object.keys(src).concat(Object.keys(revWeeks).filter(k=>!src[k])).filter(k=>k>=win.startISO && k<=win.endISO);
+  const targetWeekPts = name => weekKeys(tWeeks).reduce((acc,k)=>{
+    const rv = leagueRevTarget(league, k, name);
+    const v  = rv!==undefined ? rv : (((tWeeks[k]||{}).players||{})[name]||{}).pts;
+    return acc+leagueWeekPts(league, k, v);
+  }, 0);
   // Settled weekly order-discipline deductions (overdue / Pending WON / MIS open).
   const dWeeks = (league&&league.disciplineWeeks)||{};
-  const discOf = name => Object.keys(dWeeks).reduce((acc,k)=>{
-    if(!(k>=win.startISO && k<=win.endISO)) return acc;
-    const r=((dWeeks[k]||{}).players||{})[name]; if(!r) return acc;
-    DISCIPLINE_RULES.forEach(x=>acc[x.key]+=Number(r[x.key])||0); acc.pts+=leagueWeekPts(league, k, r.pts); return acc;
+  const discOf = name => weekKeys(dWeeks).reduce((acc,k)=>{
+    const rv = leagueRevDisc(league, k, name);
+    const r  = rv || ((dWeeks[k]||{}).players||{})[name]; if(!r) return acc;
+    const p  = rv ? disciplinePts(rv, PTS) : r.pts;
+    DISCIPLINE_RULES.forEach(x=>acc[x.key]+=Number(r[x.key])||0); acc.pts+=leagueWeekPts(league, k, p); return acc;
   }, { overdue:0, pendingWon:0, misOpen:0, pts:0 });
   // Each team's target for this window. An admin-set weekly target (which
   // fluctuates with the previous week's performance) wins; otherwise fall back
@@ -5262,15 +5355,21 @@ function computeWeek(orders, league, teams, win, leadMap){
   const days = win.days || 7;
   const weeklyTeamTarget = weeklyTarget>0 ? Math.round(weeklyTarget/2)
     : (monthlyTarget>0 ? Math.round((monthlyTarget/2)*days/dim) : 0);
+  // Bill sales window (days of the month) — the team's sales % is measured on
+  // eligible bill sales from the Monthly Target section, not on bookings.
+  const wFrom = Number(String(win.startISO).slice(8,10))||1, wTo = Number(String(win.endISO).slice(8,10))||dim;
+  const billReady = !!(bill && bill.people);
   const built = teams.map(team=>{
     const players = team.players.map(pl=>{
       const auto = leagueAuto(orders, pl.match, win.startISO, win.endISO, leadMap[pl.match]);
+      auto.bill = billReady ? leagueBillOf(targetRowFor(bill.people, pl), bill, wFrom, wTo, dim) : 0;
       const man  = leagueManualSum(scores, pl.name, win.startISO, win.endISO);
       const disc = discOf(pl.name);
       const pts = auto.orderCount*PTS.salesConv
         + man.reviews*PTS.review
         + auto.happyCalls*PTS.happyCalling          // happy calling is automatic (orders with a Happy Code)
-        + auto.leadConv*PTS.leadConv                // per converted lead (order matched to a lead by phone)
+        + auto.leadConv*PTS.leadBooked              // per converted lead, on booking (order matched to a lead by phone)
+        + auto.leadDone*PTS.leadCompleted           // extra once that converted order is Complete (Installation Done)
         + man.followupMissed*PTS.followupMissed
         + man.timingPenalty*PTS.timingPenalty
         + man.dressCode*PTS.dressCode
@@ -5280,11 +5379,12 @@ function computeWeek(orders, league, teams, win, leadMap){
       return { ...pl, auto, man, pts, targetWeekPts: targetWeekPts(pl.name), disc };
     });
     const teamBasic  = players.reduce((s,p)=>s+p.auto.basic,0);
+    const teamBill   = players.reduce((s,p)=>s+p.auto.bill,0);   // eligible bill sales (Monthly Target section)
     const teamOrders = players.reduce((s,p)=>s+p.auto.orderCount,0);
-    const salesPct   = weeklyTeamTarget>0 ? Math.round(teamBasic/weeklyTeamTarget*100) : 0;
+    const salesPct   = weeklyTeamTarget>0 ? Math.round(teamBill/weeklyTeamTarget*100) : 0;
     const playerPts  = players.reduce((s,p)=>s+p.pts,0);
     const total      = playerPts + salesPct;                 // sales-value % is a team-level score
-    return { ...team, players, teamBasic, teamOrders, salesPct, playerPts, weeklyTeamTarget, total };
+    return { ...team, players, teamBasic, teamBill, billReady, teamOrders, salesPct, playerPts, weeklyTeamTarget, total };
   });
   // Individual awards over this window (used for the monthly caps).
   const everyPlayer = [];
@@ -5298,12 +5398,12 @@ function computeWeek(orders, league, teams, win, leadMap){
 // how many weeks each team won, and crowns the month's champion (most weeks
 // won). Only weeks that have finished count towards the tally. The Orange &
 // Purple caps are decided over the ENTIRE month (the monthly run), not per week.
-function computeMonth(orders, league, mo, leadMap){
+function computeMonth(orders, league, mo, leadMap, bill){
   leadMap = leadMap || {};
   const teams  = leagueTeamsFor(league, mo.monthKey);
   const today  = _todayISO();
   const weekResults = mo.weeks.map(wk=>{
-    const std = computeWeek(orders, league, teams, wk, leadMap);
+    const std = computeWeek(orders, league, teams, wk, leadMap, bill);
     const done    = wk.endISO   < today;   // battle finished → result locked
     const started = wk.startISO <= today;
     return { wk, std, done, started, winner: done ? std.leader : null, leader: std.leader };
@@ -5318,7 +5418,7 @@ function computeMonth(orders, league, mo, leadMap){
     : (wins[0].weeks>wins[1].weeks ? wins[0].team : wins[1].team);
   // Season caps — computed across the full month window (1st → last day).
   const capStd = computeWeek(orders, league, teams,
-    { year:mo.year, month:mo.month, startISO:mo.startISO, endISO:mo.endISO, days:mo.dim }, leadMap);
+    { year:mo.year, month:mo.month, startISO:mo.startISO, endISO:mo.endISO, days:mo.dim }, leadMap, bill);
   return { teams, weekResults, wins, decidedWeeks, monthOver, champion,
     orangeCap: capStd.orangeCap, purpleCap: capStd.purpleCap, monthStd: capStd };
 }
@@ -5337,7 +5437,7 @@ const SOM_CRITERIA = [
   { key:'sales',     label:'Sales value',       short:'Sales',   hint:'highest net basic booked',      dir:1 },
   { key:'reviews',   label:'Reviews',           short:'Reviews', hint:'most reviews',                  dir:1 },
   { key:'negatives', label:'Negative markings', short:'Neg.',    hint:'fewest missed follow-ups, timing & dress-code marks', dir:-1 },
-  { key:'target',    label:'Target achieved',   short:'Target',  hint:'invoiced (taxable) ÷ monthly target', dir:1 },
+  { key:'target',    label:'Target achieved',   short:'Target',  hint:'bill sales (taxable, order Complete) ÷ monthly target', dir:1 },
 ];
 const SOM_DEFAULT_W = { orders:20, sales:25, reviews:15, negatives:15, target:25 };
 function somWeightsOf(league){
@@ -5351,11 +5451,11 @@ function targetRowFor(people, pl){
   return (people||[]).find(r=>String(r.key||'').toLowerCase()===m)
       || (people||[]).find(r=>String(r.name||'').toLowerCase().includes(m)) || null;
 }
-function computeSOM(players, people, W){
+function computeSOM(players, people, W, bill){
   const rows = players.map(p=>{
     const tr  = targetRowFor(people, p);
     const neg = (Number(p.man.followupMissed)||0)+(Number(p.man.timingPenalty)||0)+(Number(p.man.dressCode)||0);
-    const pct = (tr && tr.target>0) ? tr.invoiced/tr.target*100 : null;
+    const pct = (tr && tr.target>0) ? leagueBillOf(tr, bill, 1, 31, 31)/tr.target*100 : null;
     return { name:p.name, team:p.team, captain:p.captain, tr, pts:{},
       raw:{ orders:p.auto.orderCount, sales:p.auto.basic, reviews:Number(p.man.reviews)||0, negatives:neg, target:pct } };
   });
@@ -5493,7 +5593,8 @@ function LeagueAvatar({name, team, size=34, captain}) {
 
 // One team's cricket-style scorecard.
 function LeagueTeamCard({team, isLeader, decided, pts}) {
-  const convPts = (pts&&pts.leadConv!=null) ? pts.leadConv : LEAGUE_PTS.leadConv;
+  const convPts  = (pts&&pts.leadBooked!=null) ? pts.leadBooked : LEAGUE_PTS.leadBooked;
+  const convDone = (pts&&pts.leadCompleted!=null) ? pts.leadCompleted : LEAGUE_PTS.leadCompleted;
   return (
     <div style={{borderRadius:14,overflow:'hidden',border:`1px solid ${T.line}`,background:'#fff',boxShadow:'0 2px 10px rgba(0,0,0,.05)'}}>
       {/* Header band with crest + total */}
@@ -5511,13 +5612,13 @@ function LeagueTeamCard({team, isLeader, decided, pts}) {
           <div style={{fontSize:44,fontWeight:900,lineHeight:.9,letterSpacing:-2,fontFamily:T.mono}}>{team.total}</div>
           <div style={{paddingBottom:5}}>
             <div style={{fontSize:10,fontWeight:800,letterSpacing:1,opacity:.85}}>POINTS</div>
-            <div style={{fontSize:11,opacity:.8,marginTop:1}}>{team.teamOrders} ord · {_fmtAmt(team.teamBasic)} basic</div>
+            <div style={{fontSize:11,opacity:.8,marginTop:1}}>{team.teamOrders} ord · {_fmtAmt(team.teamBasic)} booked</div>
           </div>
         </div>
         {/* Target progress */}
         <div style={{marginTop:9}}>
           <div style={{display:'flex',justifyContent:'space-between',fontSize:10,opacity:.85,marginBottom:3}}>
-            <span>Sales vs weekly target</span><span style={{fontWeight:800}}>{team.weeklyTeamTarget>0?team.salesPct+'%':'set target'}</span>
+            <span>Bill sales {team.billReady?_fmtAmt(team.teamBill):'(loading…)'} vs weekly target</span><span style={{fontWeight:800}}>{team.weeklyTeamTarget>0?team.salesPct+'%':'set target'}</span>
           </div>
           <div style={{height:6,borderRadius:99,background:'rgba(255,255,255,.22)',overflow:'hidden'}}>
             <div style={{height:'100%',width:Math.min(100,team.salesPct)+'%',background:'#fff',borderRadius:99}}/>
@@ -5527,7 +5628,7 @@ function LeagueTeamCard({team, isLeader, decided, pts}) {
       {/* Batting-card style player rows */}
       <div>
         <div style={{display:'grid',gridTemplateColumns:'1.5fr repeat(4,1fr) auto',gap:4,padding:'7px 12px',fontSize:9,fontWeight:800,letterSpacing:.4,color:T.ink4,borderBottom:`1px solid ${T.line}`,textTransform:'uppercase'}}>
-          <span>Batter</span><span style={{textAlign:'center'}}>Ord</span><span style={{textAlign:'center'}} title="Happy calling — orders with a Happy Code (auto)">Hpy</span><span style={{textAlign:'center'}}>Rev</span><span style={{textAlign:'center'}} title={"Lead conversions — orders matched to a lead you added (auto, +"+convPts+" each)"}>Conv</span><span style={{textAlign:'right'}}>Pts</span>
+          <span>Batter</span><span style={{textAlign:'center'}}>Ord</span><span style={{textAlign:'center'}} title="Happy calling — orders with a Happy Code (auto)">Hpy</span><span style={{textAlign:'center'}}>Rev</span><span style={{textAlign:'center'}} title={"Lead conversions — orders matched to a lead you added (auto, +"+convPts+" each on booking, +"+convDone+" more once Complete)"}>Conv</span><span style={{textAlign:'right'}}>Pts</span>
         </div>
         {team.players.map((p,i)=>(
           <div key={p.name} style={{display:'grid',gridTemplateColumns:'1.5fr repeat(4,1fr) auto',gap:4,padding:'9px 12px',alignItems:'center',borderBottom:i<team.players.length-1?`1px solid ${T.line}`:'none'}}>
@@ -5541,13 +5642,13 @@ function LeagueTeamCard({team, isLeader, decided, pts}) {
             <span style={{textAlign:'center',fontFamily:T.mono,fontSize:12,fontWeight:700,color:T.ink2}}>{p.auto.orderCount}</span>
             <span style={{textAlign:'center',fontFamily:T.mono,fontSize:12,fontWeight:700,color:T.ink2}}>{p.auto.happyCalls}</span>
             <span style={{textAlign:'center',fontFamily:T.mono,fontSize:12,fontWeight:700,color:T.ink2}}>{p.man.reviews}</span>
-            <span style={{textAlign:'center',fontFamily:T.mono,fontSize:12,fontWeight:800,color:p.auto.leadConv>0?T.green:T.ink2}} title={p.auto.leadConv>0?('+'+(p.auto.leadConv*convPts)+' pts from lead conversions'):''}>{p.auto.leadConv}</span>
+            <span style={{textAlign:'center',fontFamily:T.mono,fontSize:12,fontWeight:800,color:p.auto.leadConv>0?T.green:T.ink2}} title={(p.auto.leadConv>0||p.auto.leadDone>0)?('+'+(p.auto.leadConv*convPts+p.auto.leadDone*convDone)+' pts from lead conversions ('+p.auto.leadDone+' installed)'):''}>{p.auto.leadConv}</span>
             <span style={{textAlign:'right',fontFamily:T.mono,fontSize:14,fontWeight:900,color:team.accent}}>{p.pts}</span>
           </div>
         ))}
         {/* Sales-value % contribution line */}
         <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'8px 12px',background:T.paper2||'#f7f7f8',fontSize:11}}>
-          <span style={{color:T.ink3,fontWeight:600}}>+ Sales value % (team)</span>
+          <span style={{color:T.ink3,fontWeight:600}}>+ Bill sales % (team)</span>
           <span style={{fontFamily:T.mono,fontWeight:900,color:team.accent}}>+{team.salesPct}</span>
         </div>
       </div>
@@ -5576,7 +5677,15 @@ function LeagueScreen({ctx}) {
   },[]);
 
   const mo    = leagueMonth(monthOff);            // the monthly season (1st → last day)
-  const mstd  = computeMonth(orders, league, mo, leadMap); // weekly battles + weeks-won + season caps
+  // Bill sales — from the Monthly Target section (OPS SALE INVOICE), counted only
+  // for orders that are Complete (Installation Done); Delivery at Godown only when
+  // the admin's godown switch is on.
+  const soIdx      = React.useMemo(()=>leagueSoIndex(orders),[orders]);
+  const billGodown = !!(league&&league.billGodown);
+  const mkBill = d => d ? { soIdx, godown:billGodown, people:d.people||[] } : null;
+  const moTgt  = (monthTargets||{})[mo.monthKey] || {};
+  const moBill = mkBill(moTgt.data);
+  const mstd  = computeMonth(orders, league, mo, leadMap, moBill); // weekly battles + weeks-won + season caps
   const teams = mstd.teams;                       // the resolved roster for this month
   const today = _todayISO();
   // Which weekly battle to show in detail — the admin's pick, else the live week
@@ -5590,7 +5699,7 @@ function LeagueScreen({ctx}) {
   const selIdx  = (weekSel && mo.weeks.some(w=>w.idx===weekSel)) ? weekSel : liveWeekIdx;
   useEffect(()=>{ setWeekSel(null); },[monthOff]); // reset the pick when the month changes
   const selWeek = mo.weeks.find(w=>w.idx===selIdx) || mo.weeks[0];
-  const wstd    = computeWeek(orders, league, teams, selWeek, leadMap);
+  const wstd    = computeWeek(orders, league, teams, selWeek, leadMap, moBill);
   const decided = selWeek.endISO < today;          // battle is over → result locked
   const [a,b]   = wstd.teams;
   const [wa,wb] = mstd.wins;                        // weeks-won tally (per team)
@@ -5607,7 +5716,8 @@ function LeagueScreen({ctx}) {
   const [freshTargets,setFreshTargets] = useState({});        // months re-fetched in this session
   const settleTried = React.useRef({});
   useEffect(()=>{
-    if(!canEdit || !league || !ctx.doSettleTargetWeeks) return;
+    // Bill sales are counted by the order's delivery status → settle on fresh orders only.
+    if(!canEdit || !league || !freshOps || !ctx.doSettleTargetWeeks) return;
     const tw=(league.targetWeeks)||{}, todayISO=_todayISO();
     const pending={};
     for(let off=0; off>-36; off--){
@@ -5627,14 +5737,14 @@ function LeagueScreen({ctx}) {
       pending[mk].weeks.forEach(w=>{
         if(settleTried.current[w.startISO]) return;
         const players={};
-        teamsM.forEach(t=>t.players.forEach(pl=>{ const r=weeklyTargetResult(d, pl, w, pending[mk].m.dim, PTS.targetWeek); if(r) players[pl.name]=r; }));
-        out[w.startISO]={ src: d.invoiceDated?'invoice-week':'invoice-mtd', players };
+        teamsM.forEach(t=>t.players.forEach(pl=>{ const r=weeklyTargetResult(d, pl, w, pending[mk].m.dim, PTS.targetWeek, mkBill(d)); if(r) players[pl.name]=r; }));
+        out[w.startISO]={ src: (d.invoiceDated?'invoice-week':'invoice-mtd')+'-bill'+(billGodown?'-godown':''), players };
       });
     });
     const keys=Object.keys(out); if(!keys.length) return;
     keys.forEach(k=>settleTried.current[k]=1);
     ctx.doSettleTargetWeeks(out);
-  },[canEdit, league&&league.targetWeeks, monthTargets, freshTargets]);
+  },[canEdit, league&&league.targetWeeks, monthTargets, freshTargets, freshOps, soIdx, billGodown]);
   // The selected week's target result: the stored one once settled, otherwise live.
   const selSettled = ((league&&league.targetWeeks)||{})[selWeek.startISO] || null;
   const selTargetRows = (()=>{
@@ -5642,8 +5752,9 @@ function LeagueScreen({ctx}) {
     const d=(((monthTargets||{})[mo.monthKey]||{}).data);
     return teams.reduce((acc,t)=>acc.concat(t.players.map(pl=>{
       const st = selSettled ? ((selSettled.players||{})[pl.name]||null) : null;
-      const live = d ? weeklyTargetResult(d, pl, selWeek, mo.dim, PTS.targetWeek) : null;
-      return { name:pl.name, team:t, settled:st, live };
+      const live = d ? weeklyTargetResult(d, pl, selWeek, mo.dim, PTS.targetWeek, mkBill(d)) : null;
+      const rev  = leagueRevTarget(league, selWeek.startISO, pl.name);
+      return { name:pl.name, team:t, settled:st, live, rev };
     })),[]);
   })();
   // ── Weekly order-discipline deductions — settled once, on the week's last day ──
@@ -5688,13 +5799,75 @@ function LeagueScreen({ctx}) {
     return teams.reduce((acc,t)=>acc.concat(t.players.map(pl=>{
       const live = leagueDisciplineOrders(orders, mis, pl.match, asOf);
       const st = discSettled ? ((discSettled.players||{})[pl.name]||null) : null;
-      return { name:pl.name, team:t, live, livePts:disciplinePts(live, PTS), settled:st };
+      const rev = leagueRevDisc(league, selWeek.startISO, pl.name);
+      return { name:pl.name, team:t, live, livePts:disciplinePts(live, PTS), settled:st, rev };
     })),[]);
   })();
   const [discOpen,setDiscOpen] = useState('');
+  // ── Revise minus points (admin) — any started week, settled / locked ones included ──
+  const canRevise = isAdmin && selWeek.startISO<=today;
+  const [revEdit,setRevEdit]   = useState('');    // '' | 'target' | 'disc'
+  const [revDraft,setRevDraft] = useState({});
+  const [revBusy,setRevBusy]   = useState(false);
+  useEffect(()=>{ setRevEdit(''); },[selWeek.startISO]);
+  const weekRev = ((league&&league.negRevisions)||{})[selWeek.startISO] || {};
+  function openRevise(section){
+    const dr={};
+    if(section==='target') (selTargetRows||[]).forEach(r=>{
+      const base = r.rev!==undefined ? r.rev : (r.settled ? r.settled.pts : (r.live ? r.live.pts : 0));
+      dr[r.name] = String(Number(base)||0);
+    });
+    else (discRows||[]).forEach(r=>{
+      const v = r.rev || r.settled || { overdue:r.live.overdue.length, pendingWon:r.live.pendingWon.length, misOpen:r.live.misOpen.length };
+      dr[r.name] = { overdue:String(Number(v.overdue)||0), pendingWon:String(Number(v.pendingWon)||0), misOpen:String(Number(v.misOpen)||0) };
+    });
+    setRevDraft(dr); setRevEdit(section);
+  }
+  async function saveRevise(clear){
+    setRevBusy(true);
+    let players = null;
+    if(!clear){
+      players = {};
+      Object.keys(revDraft).forEach(n=>{
+        const v = revDraft[n];
+        if(revEdit==='target') players[n] = Math.round(Number(v)||0);
+        else players[n] = { overdue:Math.max(0,Math.round(Number(v.overdue)||0)), pendingWon:Math.max(0,Math.round(Number(v.pendingWon)||0)), misOpen:Math.max(0,Math.round(Number(v.misOpen)||0)) };
+      });
+    }
+    const ok = await doSaveLeagueConfig({ negRevision:{ week:selWeek.startISO, section:revEdit, players } });
+    setRevBusy(false);
+    if(ok!==false) setRevEdit('');
+  }
+  // ── Bill sales refresh (pulls the latest Monthly Target data + order statuses) ──
+  const [billBusy,setBillBusy] = useState(false);
+  async function refreshBill(){
+    setBillBusy(true);
+    try {
+      await Promise.all([
+        loadMonthlyTargets ? loadMonthlyTargets(mo.monthKey) : null,
+        Promise.resolve(ctx.loadOrders ? ctx.loadOrders({silent:true}) : null).catch(()=>null),
+      ]);
+      setFreshTargets(f=>({...f,[mo.monthKey]:1}));
+    } finally { setBillBusy(false); }
+  }
+  const [godownBusy,setGodownBusy] = useState(false);
+  async function toggleGodown(){ setGodownBusy(true); await doSaveLeagueConfig({ billGodown: !billGodown }); setGodownBusy(false); }
+  // Bill sales summary for the month (all league players): counted vs invoiced.
+  const billSummary = (()=>{
+    const d = moTgt.data; if(!d) return null;
+    let invoiced=0, counted=0, godownAmt=0, lined=false;
+    teams.forEach(t=>t.players.forEach(pl=>{
+      const tr = targetRowFor(d.people, pl); if(!tr) return;
+      if(Array.isArray(tr.lines)) lined = true;
+      invoiced += Number(tr.invoiced)||0;
+      counted  += leagueBillOf(tr, moBill, 1, mo.dim, mo.dim);
+      if(!billGodown && Array.isArray(tr.lines)) godownAmt += leagueBillOf(tr, { soIdx, godown:true }, 1, mo.dim, mo.dim) - leagueBillOf(tr, { soIdx, godown:false }, 1, mo.dim, mo.dim);
+    }));
+    return { invoiced, counted, godownAmt, lined, noSO: d.invoiceHasSO===false };
+  })();
   const tgtPeople = ((((monthTargets||{})[mo.monthKey]||{}).data)||{}).people || [];
   const somW    = somWeightsOf(league);
-  const somRows = isAdmin ? computeSOM(mstd.monthStd.teams.reduce((acc,t)=>acc.concat(t.players.map(p=>({...p,team:t}))),[]), tgtPeople, somW) : [];
+  const somRows = isAdmin ? computeSOM(mstd.monthStd.teams.reduce((acc,t)=>acc.concat(t.players.map(p=>({...p,team:t}))),[]), tgtPeople, somW, moBill) : [];
   const somMax  = SOM_CRITERIA.reduce((s2,c)=>s2+(somW[c.key]||0),0);
   const somPub  = ((league&&league.somPublished)||{})[mo.monthKey] || null;
   // Players see the name only once the admin has made it visible. Before this
@@ -5777,7 +5950,10 @@ function LeagueScreen({ctx}) {
     const tr = targetRowFor(((((monthTargets||{})[editMonthKey]||{}).data)||{}).people, pl);
     const booked = leagueAuto(orders, pl.match, editWeek.startISO, editWeek.endISO).basic;
     const share = tr&&tr.target>0 ? Math.round(tr.target*editWeek.days/editWeek.dim) : 0;
-    return { tr, share, booked };
+    const eb = { soIdx, godown:billGodown };
+    const billWeek  = tr ? leagueBillOf(tr, eb, Number(editWeek.startISO.slice(8,10)), Number(editWeek.endISO.slice(8,10)), editWeek.dim) : 0;
+    const billMonth = tr ? leagueBillOf(tr, eb, 1, editWeek.dim, editWeek.dim) : 0;
+    return { tr, share, booked, billWeek, billMonth };
   }
 
   // ── Monthly team-roster editor (admin — teams can be re-picked once a month) ──
@@ -5959,6 +6135,52 @@ function LeagueScreen({ctx}) {
           <LeagueTeamCard team={b} isLeader={wstd.leader===b} decided={decided} pts={PTS}/>
         </div>
 
+        {/* Bill sales — fetched from the Monthly Target section; refresh on demand */}
+        <div style={{padding:'4px 16px 0'}}>
+          <div style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,padding:'10px 12px'}}>
+            <div style={{display:'flex',alignItems:'center',gap:10}}>
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{fontSize:12,fontWeight:800,color:T.ink}}>🧾 Bill sales · {mo.label}</div>
+                <div style={{fontSize:10,color:T.ink4,lineHeight:1.45,marginTop:1}}>
+                  Targets are measured on bill sales from the <b>Monthly Target</b> section, counted only when the order is <b>Complete (Installation Done)</b>{billGodown?<> or <b>Delivery at Godown</b></>:''}.
+                  {moTgt.at?' Updated '+new Date(moTgt.at).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'})+'.':''}
+                </div>
+              </div>
+              <button onClick={refreshBill} disabled={billBusy||moTgt.loading} title="Fetch the latest bill sales from the Monthly Target section" style={{flexShrink:0,display:'flex',alignItems:'center',gap:5,fontSize:11,fontWeight:800,padding:'7px 10px',borderRadius:8,border:'none',background:T.green,color:'#fff',cursor:(billBusy||moTgt.loading)?'default':'pointer',opacity:(billBusy||moTgt.loading)?.6:1,whiteSpace:'nowrap'}}>
+                {Icon.refresh('#fff',13)} {(billBusy||moTgt.loading)?'Fetching…':'Fetch latest'}
+              </button>
+            </div>
+            {billSummary&&(
+              <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginTop:8}}>
+                <div style={{background:T.paper2||'#f7f7f8',borderRadius:8,padding:'6px 8px'}}>
+                  <div style={{fontSize:9,fontWeight:800,color:T.ink4,letterSpacing:.5}}>COUNTED</div>
+                  <div style={{fontSize:13,fontWeight:900,fontFamily:T.mono,color:T.ok}}>{_lakh(billSummary.counted)}</div>
+                </div>
+                <div style={{background:T.paper2||'#f7f7f8',borderRadius:8,padding:'6px 8px'}}>
+                  <div style={{fontSize:9,fontWeight:800,color:T.ink4,letterSpacing:.5}}>TOTAL INVOICED</div>
+                  <div style={{fontSize:13,fontWeight:900,fontFamily:T.mono,color:T.ink}}>{_lakh(billSummary.invoiced)}</div>
+                </div>
+              </div>
+            )}
+            {billSummary&&!billSummary.lined&&billSummary.invoiced>0&&<div style={{fontSize:10,color:T.bad,marginTop:6,lineHeight:1.45}}>⚠️ The server hasn't sent invoice-level data yet, so all invoices are counted. Redeploy the Apps Script (Code.gs) to apply the delivery-status rule.</div>}
+            {billSummary&&billSummary.noSO&&<div style={{fontSize:10,color:T.bad,marginTop:6,lineHeight:1.45}}>⚠️ The SALE INVOICE tab has no Sales Order No column, so no invoice can be matched to an order.</div>}
+            {moTgt.error&&!moTgt.data&&<div style={{fontSize:10,color:T.bad,marginTop:6}}>{moTgt.error}</div>}
+            {(isAdmin||billGodown)&&(
+              <div style={{display:'flex',alignItems:'center',gap:10,marginTop:8,paddingTop:8,borderTop:`1px solid ${T.line}`}}>
+                <div style={{flex:1,minWidth:0}}>
+                  <div style={{fontSize:11,fontWeight:800,color:T.ink}}>Include "Delivery at Godown" orders {billGodown?<span style={{color:T.ok}}>ON</span>:<span style={{color:T.ink4}}>OFF</span>}</div>
+                  <div style={{fontSize:9.5,color:T.ink4,lineHeight:1.4}}>{billGodown?'Bills of orders delivered at the godown count towards the target.':'Off by default — bills of orders delivered at the godown are not counted'+(billSummary&&billSummary.godownAmt>0?' ('+_lakh(billSummary.godownAmt)+' this month).':'.')}</div>
+                </div>
+                {isAdmin&&(
+                  <button onClick={toggleGodown} disabled={godownBusy} role="switch" aria-checked={billGodown} title="Count bills of orders delivered at the godown" style={{flexShrink:0,width:46,height:26,borderRadius:99,border:'none',padding:3,background:billGodown?T.ok:(T.line||'#ccc'),cursor:godownBusy?'default':'pointer',opacity:godownBusy?.6:1,display:'flex',justifyContent:billGodown?'flex-end':'flex-start'}}>
+                    <span style={{width:20,height:20,borderRadius:99,background:'#fff',boxShadow:'0 1px 2px rgba(0,0,0,.3)'}}/>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
         {/* Minus points for this week — admin switch (short weeks are off by default) */}
         {(selTargetRows||discRows)&&(isAdmin || !negOn)&&(
           <div style={{padding:'4px 16px 0'}}>
@@ -5989,8 +6211,31 @@ function LeagueScreen({ctx}) {
             <div style={{fontSize:10,fontWeight:800,color:T.ink4,letterSpacing:1.2,margin:'6px 2px'}}>WEEKLY SALES TARGET · WEEK {selWeek.idx}</div>
             <div style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,overflow:'hidden'}}>
               <div style={{fontSize:10,color:T.ink4,padding:'8px 12px',borderBottom:`1px solid ${T.line}`,lineHeight:1.5}}>
-                {selSettled?('✅ Settled '+String(selSettled.at||'').slice(0,10)+' — final.'):(selWeek.endISO<=today?'⏳ Last day of the week — points are applied when a manager/admin opens the league.':'Live — points are applied once, on '+selWeek.range.split(' – ')[1]+' (last day of the week).')} Met → <b style={{color:T.ok}}>+{Math.abs(PTS.targetWeek)}</b> · missed → <b style={{color:T.bad}}>−{Math.abs(PTS.targetWeek)}</b>
+                {selSettled?('✅ Settled '+String(selSettled.at||'').slice(0,10)+' — final.'):(selWeek.endISO<=today?'⏳ Last day of the week — points are applied when a manager/admin opens the league.':'Live — points are applied once, on '+selWeek.range.split(' – ')[1]+' (last day of the week).')} Met → <b style={{color:T.ok}}>+{Math.abs(PTS.targetWeek)}</b> · missed → <b style={{color:T.bad}}>−{Math.abs(PTS.targetWeek)}</b>. Achieved = bill sales of orders that are Complete (Installation Done){billGodown?' or at the godown':''}.
+                {weekRev.target&&<div style={{marginTop:3,color:T.ink3}}>✏️ Revised by admin{weekRev.targetBy?' ('+weekRev.targetBy+')':''}{weekRev.targetAt?' on '+String(weekRev.targetAt).slice(0,10):''}.</div>}
               </div>
+              {canRevise&&revEdit!=='target'&&(
+                <div style={{padding:'6px 12px',borderBottom:`1px solid ${T.line}`,background:T.paper2||'#f7f7f8',display:'flex',justifyContent:'flex-end'}}>
+                  <button onClick={()=>openRevise('target')} style={{fontSize:10.5,fontWeight:800,padding:'5px 10px',borderRadius:6,border:`1px solid ${T.ink}`,background:'#fff',color:T.ink,cursor:'pointer'}}>✏️ Revise points{decided?' (locked week)':''}</button>
+                </div>
+              )}
+              {revEdit==='target'&&(
+                <div style={{padding:'8px 12px',borderBottom:`1px solid ${T.line}`,background:'#fffbea'}}>
+                  <div style={{fontSize:10,color:T.ink3,marginBottom:6,lineHeight:1.45}}>Set the corrected sales-target points for Week {selWeek.idx} (e.g. change −{Math.abs(PTS.targetWeek)} to 0). This overrides the automatic / settled figure.</div>
+                  {Object.keys(revDraft).map(n=>(
+                    <div key={n} style={{display:'flex',alignItems:'center',gap:8,padding:'4px 0'}}>
+                      <div style={{flex:1,fontSize:12,fontWeight:800,color:T.ink}}>{n}</div>
+                      <input type="number" value={revDraft[n]} onChange={e=>{const v=e.target.value; setRevDraft(d2=>({...d2,[n]:v}));}} style={{width:70,height:30,border:`1px solid ${T.line}`,borderRadius:6,textAlign:'center',fontFamily:T.mono,fontSize:13,fontWeight:800,color:T.ink}}/>
+                      <span style={{fontSize:9,color:T.ink4,width:18}}>pts</span>
+                    </div>
+                  ))}
+                  <div style={{display:'flex',gap:6,marginTop:8}}>
+                    <button onClick={()=>saveRevise(false)} disabled={revBusy} style={{flex:1,height:32,borderRadius:6,background:T.green,color:'#fff',border:'none',fontSize:11.5,fontWeight:800,cursor:'pointer',opacity:revBusy?.6:1}}>{revBusy?'Saving…':'Save revision'}</button>
+                    {weekRev.target&&<button onClick={()=>saveRevise(true)} disabled={revBusy} style={{flexShrink:0,height:32,padding:'0 10px',borderRadius:6,background:'#fff',color:T.bad,border:`1px solid ${T.bad}`,fontSize:11,fontWeight:700,cursor:'pointer'}}>Reset to auto</button>}
+                    <button onClick={()=>setRevEdit('')} style={{flexShrink:0,height:32,padding:'0 10px',borderRadius:6,background:'#fff',color:T.ink3,border:`1px solid ${T.line}`,fontSize:11,fontWeight:700,cursor:'pointer'}}>Cancel</button>
+                  </div>
+                </div>
+              )}
               {selTargetRows.map(r=>{
                 const v=r.settled||r.live;
                 const pct=v&&v.target>0?Math.round(v.achieved/v.target*100):null;
@@ -6000,7 +6245,12 @@ function LeagueScreen({ctx}) {
                       <div style={{fontSize:12,fontWeight:800,color:r.team.accent}}>{r.name}</div>
                       <div style={{fontSize:9.5,color:T.ink4,fontFamily:T.mono}}>{v?(_fmtAmt(v.achieved)+' of '+_fmtAmt(v.target)+(pct!=null?' · '+pct+'%':'')):'no monthly target · no points'}</div>
                     </div>
-                    {r.settled ? (()=>{ const eff=leagueWeekPts(league, selWeek.startISO, r.settled.pts); return (
+                    {r.rev!==undefined ? (()=>{ const orig=r.settled?r.settled.pts:null; const eff=leagueWeekPts(league, selWeek.startISO, r.rev); return (
+                      <span title="Revised by admin" style={{fontSize:12,fontWeight:900,fontFamily:T.mono,color:eff>=0?T.ok:T.bad}}>
+                        {orig!=null&&orig!==eff&&<span style={{textDecoration:'line-through',color:T.ink4,fontWeight:700,marginRight:4}}>{orig}</span>}
+                        {eff>0?'+':''}{eff}<span style={{fontSize:8.5,fontWeight:800,color:T.ink4,marginLeft:3}}>REV</span>
+                      </span>); })()
+                    : r.settled ? (()=>{ const eff=leagueWeekPts(league, selWeek.startISO, r.settled.pts); return (
                       <span style={{fontSize:12,fontWeight:900,fontFamily:T.mono,color:eff>=0?T.ok:T.bad}}>
                         {eff!==r.settled.pts&&<span style={{textDecoration:'line-through',color:T.ink4,fontWeight:700,marginRight:4}} title="Minus points are off for this week">{r.settled.pts}</span>}
                         {eff>0?'+':''}{eff}
@@ -6019,10 +6269,37 @@ function LeagueScreen({ctx}) {
             <div style={{fontSize:10,fontWeight:800,color:T.ink4,letterSpacing:1.2,margin:'6px 2px'}}>ORDER DEDUCTIONS · WEEK {selWeek.idx}</div>
             <div style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,overflow:'hidden'}}>
               <div style={{fontSize:10,color:T.ink4,padding:'8px 12px',borderBottom:`1px solid ${T.line}`,lineHeight:1.5}}>
-                {discSettled?('✅ Applied '+String(discSettled.at||'').slice(0,10)+' — final for this week.'):(selWeek.endISO<=today?'⏳ Last day of the week — deductions are applied when a manager/admin opens the league.':'Live preview — deductions are applied on '+selWeek.range.split(' – ')[1]+' (last day of the week) for every order still open then.')} Each order: overdue delivery <b style={{color:T.bad}}>{-Math.abs(PTS.overdueDelivery)}</b> · Pending WON &gt; 24 h <b style={{color:T.bad}}>{-Math.abs(PTS.pendingWon)}</b> · MIS committed but not delivered / not fully paid <b style={{color:T.bad}}>{-Math.abs(PTS.misOpen)}</b>. Repeats every week until the order is updated.
+                {discSettled?('✅ Applied '+String(discSettled.at||'').slice(0,10)+' — final for this week.'):(selWeek.endISO<=today?'⏳ Last day of the week — deductions are applied when a manager/admin opens the league.':'Live preview — deductions are applied on '+selWeek.range.split(' – ')[1]+' (last day of the week) for every order still open then.')} Each order: overdue delivery <b style={{color:T.bad}}>{-Math.abs(PTS.overdueDelivery)}</b> · Pending WON &gt; 24 h <b style={{color:T.bad}}>{-Math.abs(PTS.pendingWon)}</b> · MIS committed but not delivered / not fully paid <b style={{color:T.bad}}>{-Math.abs(PTS.misOpen)}</b>. Repeats every week until the order is updated. Marriage bookings are never charged for "MIS committed, not closed".
+                {weekRev.disc&&<div style={{marginTop:3,color:T.ink3}}>✏️ Revised by admin{weekRev.discBy?' ('+weekRev.discBy+')':''}{weekRev.discAt?' on '+String(weekRev.discAt).slice(0,10):''}.</div>}
               </div>
+              {canRevise&&revEdit!=='disc'&&(
+                <div style={{padding:'6px 12px',borderBottom:`1px solid ${T.line}`,background:T.paper2||'#f7f7f8',display:'flex',justifyContent:'flex-end'}}>
+                  <button onClick={()=>openRevise('disc')} style={{fontSize:10.5,fontWeight:800,padding:'5px 10px',borderRadius:6,border:`1px solid ${T.ink}`,background:'#fff',color:T.ink,cursor:'pointer'}}>✏️ Revise deductions{decided?' (locked week)':''}</button>
+                </div>
+              )}
+              {revEdit==='disc'&&(
+                <div style={{padding:'8px 12px',borderBottom:`1px solid ${T.line}`,background:'#fffbea'}}>
+                  <div style={{fontSize:10,color:T.ink3,marginBottom:6,lineHeight:1.45}}>Correct the number of orders charged per rule for Week {selWeek.idx}. Points are recalculated from these counts and override the automatic / settled figure.</div>
+                  <div style={{display:'grid',gridTemplateColumns:'1fr 54px 54px 54px',gap:6,fontSize:9,fontWeight:800,color:T.ink4,letterSpacing:.3,marginBottom:4}}>
+                    <span>PLAYER</span>{DISCIPLINE_RULES.map(x=><span key={x.key} style={{textAlign:'center'}}>{x.short.toUpperCase()}</span>)}
+                  </div>
+                  {Object.keys(revDraft).map(n=>(
+                    <div key={n} style={{display:'grid',gridTemplateColumns:'1fr 54px 54px 54px',gap:6,alignItems:'center',padding:'3px 0'}}>
+                      <div style={{fontSize:12,fontWeight:800,color:T.ink,overflow:'hidden',textOverflow:'ellipsis'}}>{n}</div>
+                      {DISCIPLINE_RULES.map(x=>(
+                        <input key={x.key} type="number" min="0" value={(revDraft[n]||{})[x.key]||'0'} onChange={e=>{const v=e.target.value; setRevDraft(d2=>({...d2,[n]:{...(d2[n]||{}),[x.key]:v}}));}} style={{width:'100%',height:30,border:`1px solid ${T.line}`,borderRadius:6,textAlign:'center',fontFamily:T.mono,fontSize:13,fontWeight:800,color:T.ink}}/>
+                      ))}
+                    </div>
+                  ))}
+                  <div style={{display:'flex',gap:6,marginTop:8}}>
+                    <button onClick={()=>saveRevise(false)} disabled={revBusy} style={{flex:1,height:32,borderRadius:6,background:T.green,color:'#fff',border:'none',fontSize:11.5,fontWeight:800,cursor:'pointer',opacity:revBusy?.6:1}}>{revBusy?'Saving…':'Save revision'}</button>
+                    {weekRev.disc&&<button onClick={()=>saveRevise(true)} disabled={revBusy} style={{flexShrink:0,height:32,padding:'0 10px',borderRadius:6,background:'#fff',color:T.bad,border:`1px solid ${T.bad}`,fontSize:11,fontWeight:700,cursor:'pointer'}}>Reset to auto</button>}
+                    <button onClick={()=>setRevEdit('')} style={{flexShrink:0,height:32,padding:'0 10px',borderRadius:6,background:'#fff',color:T.ink3,border:`1px solid ${T.line}`,fontSize:11,fontWeight:700,cursor:'pointer'}}>Cancel</button>
+                  </div>
+                </div>
+              )}
               {discRows.map(r=>{
-                const v = r.settled || { overdue:r.live.overdue.length, pendingWon:r.live.pendingWon.length, misOpen:r.live.misOpen.length, pts:r.livePts };
+                const v = r.rev ? { ...r.rev, pts:disciplinePts(r.rev, PTS) } : (r.settled || { overdue:r.live.overdue.length, pendingWon:r.live.pendingWon.length, misOpen:r.live.misOpen.length, pts:r.livePts });
                 const effPts = leagueWeekPts(league, selWeek.startISO, v.pts);
                 const open = discOpen===r.name;
                 const anyLive = DISCIPLINE_RULES.some(x=>r.live[x.key].length);
@@ -6033,7 +6310,8 @@ function LeagueScreen({ctx}) {
                         <div style={{fontSize:12,fontWeight:800,color:r.team.accent}}>{r.name}{anyLive&&<span style={{fontSize:9,color:T.ink4,fontWeight:700}}> {open?'▲':'▼'}</span>}</div>
                         <div style={{fontSize:9.5,color:T.ink4,fontFamily:T.mono}}>{DISCIPLINE_RULES.map(x=>x.short+' '+(Number(v[x.key])||0)).join(' · ')}</div>
                       </div>
-                      {r.settled ? <span style={{fontSize:12,fontWeight:900,fontFamily:T.mono,color:effPts<0?T.bad:T.ok}}>{effPts!==v.pts&&<span style={{textDecoration:'line-through',color:T.ink4,fontWeight:700,marginRight:4}} title="Minus points are off for this week">{v.pts}</span>}{effPts}</span>
+                      {r.rev ? <span title="Revised by admin" style={{fontSize:12,fontWeight:900,fontFamily:T.mono,color:effPts<0?T.bad:T.ok}}>{r.settled&&r.settled.pts!==effPts&&<span style={{textDecoration:'line-through',color:T.ink4,fontWeight:700,marginRight:4}}>{r.settled.pts}</span>}{effPts}<span style={{fontSize:8.5,fontWeight:800,color:T.ink4,marginLeft:3}}>REV</span></span>
+                        : r.settled ? <span style={{fontSize:12,fontWeight:900,fontFamily:T.mono,color:effPts<0?T.bad:T.ok}}>{effPts!==v.pts&&<span style={{textDecoration:'line-through',color:T.ink4,fontWeight:700,marginRight:4}} title="Minus points are off for this week">{v.pts}</span>}{effPts}</span>
                         : <span style={{fontSize:10,fontWeight:700,color:effPts<0?T.bad:T.ok}}>{v.pts<0?(negOn?(v.pts+' if not fixed'):'no minus this week'):'all clear'}</span>}
                     </div>
                     {open&&(
@@ -6160,15 +6438,16 @@ function LeagueScreen({ctx}) {
                 ['Winner of the month','the team that wins the most weekly battles takes the month'],
                 ['Each sales conversion',_ptsTxt(PTS.salesConv)+' (auto from orders, excl. B2B)'],
                 ['Each review',_ptsTxt(PTS.review)],
-                ['Total sales value (basic) %','team score = % of target achieved (100% → 100 pts)'],
+                ['Bill sales %','team score = % of the weekly target achieved on BILL SALES (taxable value invoiced, from the Monthly Target section) — not on the order-booking amount. A bill counts only once its order is Complete (Installation Done); orders at "Delivery at Godown" are not counted unless the admin switches them on (100% → 100 pts)'],
                 ['Negative points',_ptsTxt(PTS.followupMissed)+' missed follow-ups, '+_ptsTxt(PTS.timingPenalty)+' timings, '+_ptsTxt(PTS.dressCode)+' dress code / presentation'],
                 ['Happy calling',_ptsTxt(PTS.happyCalling)+' per order with a Happy Code (auto)'],
-                ['Lead converted',_ptsTxt(PTS.leadConv)+' when a lead you added books an order on a LATER day (auto, matched by phone). Lead added and sold on the same day → no points'],
-                ['Weekly sales target (auto)','your monthly target is split by days into each league week (e.g. 7 days of a 30-day month = 7/30 of it). On the last day of each week (7th, 14th, 21st, 28th & month end): invoiced in that week ≥ your weekly share → '+_ptsTxt(Math.abs(PTS.targetWeek))+', below it → '+_ptsTxt(-Math.abs(PTS.targetWeek))+'. Applied once, on that last day, from November 2026. No monthly target set → no points'],
+                ['Lead converted',_ptsTxt(PTS.leadBooked)+' when a lead you added books an order on a LATER day (auto, matched by phone), plus '+_ptsTxt(PTS.leadCompleted)+' more once that order is marked Complete (Installation Done) — credited in the week it is completed. Lead added and sold on the same day → no points'],
+                ['Weekly sales target (auto)','your monthly target is split by days into each league week (e.g. 7 days of a 30-day month = 7/30 of it). On the last day of each week (7th, 14th, 21st, 28th & month end): bill sales in that week (orders Complete / Installation Done only) ≥ your weekly share → '+_ptsTxt(Math.abs(PTS.targetWeek))+', below it → '+_ptsTxt(-Math.abs(PTS.targetWeek))+'. Applied once, on that last day, from November 2026. No monthly target set → no points'],
                 ['Target ± points (manual)','the admin can also add or deduct extra points'],
                 ['Overdue delivery (auto)',_ptsTxt(-Math.abs(PTS.overdueDelivery))+' per order whose delivery date has passed and is not yet Scheduled / Delivered / Installation Done'],
                 ['Pending WON (auto)',_ptsTxt(-Math.abs(PTS.pendingWon))+' per order still without its WON / SO No more than 24 hours after booking'],
-                ['MIS committed, not closed (auto)',_ptsTxt(-Math.abs(PTS.misOpen))+' per order committed in MIS (from its commit date) that is not delivered or not fully paid'],
+                ['MIS committed, not closed (auto)',_ptsTxt(-Math.abs(PTS.misOpen))+' per order committed in MIS (from its commit date) that is not delivered or not fully paid. Orders marked "Marriage booking" on the order form are never charged'],
+                ['Revising minus points','the admin can revise the weekly target points and order deductions of any week — locked weeks included — to correct a marking. Missed follow-up / timing / dress-code marks are corrected from "Update scores" by picking that date'],
                 ['Order deductions repeat weekly','checked on the last day of every week (7th, 14th, 21st, 28th & month end) from 1 Nov 2026 and charged to the order\'s salesperson — again every week until the order\'s status is updated'],
                 ['Salesman of the Month','decided on points — see "How the Salesman of the Month is decided" below'],
                 ['Orange & Purple cap','decided over the whole month — top sales value & most orders'],
@@ -6191,7 +6470,7 @@ function LeagueScreen({ctx}) {
                     <div>• <b>Sales value</b> — up to {W.sales} pts · net basic value booked (B2B &amp; 4S channel excluded)</div>
                     <div>• <b>Reviews</b> — up to {W.reviews} pts · reviews recorded in the league</div>
                     <div>• <b>Negative markings</b> — up to {W.negatives} pts · missed follow-ups + timing + dress-code marks; <i>fewer is better</i></div>
-                    <div>• <b>Target achieved</b> — up to {W.target} pts · taxable value invoiced (OPS "SALE INVOICE - &lt;Month&gt;") ÷ your monthly target (OPS "Incentive_Quaterly_Targets"); counted up to 150%</div>
+                    <div>• <b>Target achieved</b> — up to {W.target} pts · bill sales — taxable value invoiced (OPS "SALE INVOICE - &lt;Month&gt;") for orders that are Complete (Installation Done) — ÷ your monthly target (OPS "Incentive_Quaterly_Targets"); counted up to 150%</div>
                   </div>
                   <div style={{marginTop:4}}><b>3. Scored against the best:</b> on each criterion the best player gets the full points and everyone else gets a share in proportion — <i>points = max × (your figure ÷ best figure)</i>. Example: best has 10 orders, you have 5 → you get half the Orders points.</div>
                   <div style={{marginTop:4}}><b>4. Negative markings:</b> the player with the fewest marks gets the full points, the one with the most gets 0, others in between. If everyone has the same number, everyone gets the full points.</div>
@@ -6265,14 +6544,14 @@ function LeagueScreen({ctx}) {
                 {/* Config — targets */}
                 <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10,marginBottom:10}}>
                   <div>
-                    <label style={{fontSize:10,fontWeight:700,color:T.ink4,letterSpacing:.5}}>MONTHLY TARGET (₹, basic)</label>
+                    <label style={{fontSize:10,fontWeight:700,color:T.ink4,letterSpacing:.5}}>MONTHLY TARGET (₹, bill sales)</label>
                     <div style={{display:'flex',gap:6,marginTop:4}}>
                       <input type="number" value={monthlyTarget} onChange={e=>setMonthlyTarget(e.target.value)} placeholder="e.g. 4000000" style={{...inputStyle,textAlign:'left',padding:'0 8px'}}/>
                       <button onClick={()=>doSaveLeagueConfig({monthlyTarget:Number(monthlyTarget)||0})} style={{flexShrink:0,height:32,padding:'0 12px',borderRadius:6,background:T.green,color:'#fff',border:'none',fontSize:12,fontWeight:700,cursor:'pointer'}}>Save</button>
                     </div>
                   </div>
                   <div>
-                    <label style={{fontSize:10,fontWeight:700,color:T.accent||'#1560d0',letterSpacing:.5}}>WEEKLY TARGET (₹, basic)</label>
+                    <label style={{fontSize:10,fontWeight:700,color:T.accent||'#1560d0',letterSpacing:.5}}>WEEKLY TARGET (₹, bill sales)</label>
                     <div style={{display:'flex',gap:6,marginTop:4}}>
                       <input type="number" value={weeklyTarget} onChange={e=>setWeeklyTarget(e.target.value)} placeholder="this week" style={{...inputStyle,textAlign:'left',padding:'0 8px'}}/>
                       <button onClick={()=>doSaveLeagueConfig({weeklyTarget:Number(weeklyTarget)||0})} style={{flexShrink:0,height:32,padding:'0 12px',borderRadius:6,background:T.green,color:'#fff',border:'none',fontSize:12,fontWeight:700,cursor:'pointer'}}>Save</button>
@@ -6299,7 +6578,7 @@ function LeagueScreen({ctx}) {
                     <button onClick={()=>{const s={};LEAGUE_PTS_EDITABLE.forEach(f=>s[f.key]=String(LEAGUE_PTS[f.key]));setPtsDraft(s);}} title="Fill inputs with the default values (still needs Save)" style={{flexShrink:0,height:34,padding:'0 12px',borderRadius:6,background:'#fff',color:T.ink3,border:`1px solid ${T.line}`,fontSize:12,fontWeight:700,cursor:'pointer'}}>Defaults</button>
                   </div>
                 </div>
-                <div style={{fontSize:11,color:T.ink4,background:T.paper2||'#f7f7f8',borderRadius:6,padding:'7px 10px',marginBottom:12}}>Both targets are the <b>whole-showroom</b> basic value and are split equally between the two teams. A <b>weekly target</b>, if set, is used for the weekly battle's sales-value % (it wins over the monthly target — set it each week from last week's performance); leave it blank/clear to auto-derive from the monthly target. Orders &amp; sales value are pulled automatically (B2B orders are excluded). Fill the daily manual criteria below — pick the date, fill each player, Save. The board updates instantly.</div>
+                <div style={{fontSize:11,color:T.ink4,background:T.paper2||'#f7f7f8',borderRadius:6,padding:'7px 10px',marginBottom:12}}>Both targets are the <b>whole-showroom</b> <b>bill sales</b> value (taxable value invoiced — from the Monthly Target section, not the order-booking amount) and are split equally between the two teams. Bills count only once the order is Complete (Installation Done). To correct missed follow-up / timing / dress-code marks of a past week, pick that date below. A <b>weekly target</b>, if set, is used for the weekly battle's sales-value % (it wins over the monthly target — set it each week from last week's performance); leave it blank/clear to auto-derive from the monthly target. Orders &amp; sales value are pulled automatically (B2B orders are excluded). Fill the daily manual criteria below — pick the date, fill each player, Save. The board updates instantly.</div>
                 {/* Date */}
                 <label style={{fontSize:10,fontWeight:700,color:T.ink4,letterSpacing:.5}}>SCORE DATE</label>
                 <input type="date" value={editDate} max={_todayISO()} onChange={e=>setEditDate(e.target.value)} style={{...inputStyle,textAlign:'left',padding:'0 8px',marginTop:4,marginBottom:12}}/>
@@ -6320,7 +6599,7 @@ function LeagueScreen({ctx}) {
                         {/* Target helper — weekly share of the monthly target (admin) */}
                         {isAdmin&&(()=>{ const h=targetHint(pl); if(!h) return null; return (
                           <div style={{fontSize:10,color:T.ink3,background:T.paper2||'#f7f7f8',borderRadius:6,padding:'6px 8px',marginBottom:8,lineHeight:1.5}}>
-                            🎯 {h.tr&&h.tr.target>0?<>Month target <b>{_lakh(h.tr.target)}</b> · invoiced <b>{_lakh(h.tr.invoiced)}</b> ({h.tr.pct}%) · week {editWeek.label} share <b>{_lakh(h.share)}</b></>:<>No monthly target found in OPS</>} · booked this week <b>{_fmtAmt(h.booked)}</b>
+                            🎯 {h.tr&&h.tr.target>0?<>Month target <b>{_lakh(h.tr.target)}</b> · bill sales counted <b>{_lakh(h.billMonth)}</b> (of {_lakh(h.tr.invoiced)} invoiced) · week {editWeek.label} share <b>{_lakh(h.share)}</b> · billed this week <b>{_fmtAmt(h.billWeek)}</b></>:<>No monthly target found in OPS</>} · booked this week <b>{_fmtAmt(h.booked)}</b>
                           </div>
                         ); })()}
                         {/* +1 / −1 counter per criterion */}
@@ -6373,7 +6652,7 @@ function LeagueScreen({ctx}) {
 // ("<NAME> LEADS"). This screen shows each salesperson's leads with all the
 // details from the sheet, lets a salesperson add a new lead (appended to their
 // own tab), and flags leads that have converted into an order (matched by phone),
-// which earn +6 points in the 4S Premier League.
+// which earn +1 point in the 4S Premier League (+5 more once the order is installed).
 const LEADS_PEOPLE = ['SWATI','ARCHITA','ADITYA','BISWAJIT','SAROJ','PRITISH'];
 // Which lead register a user owns. A name containing a known register name owns
 // it; otherwise the first word of their name is their own register (e.g.
@@ -7567,7 +7846,7 @@ function LeadsScreen({ctx}){
                       <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}>
                         <span style={{fontFamily:T.mono,fontSize:10,color:T.ink4,fontWeight:700}}>#{l.slNo||(i+1)}</span>
                         <span style={{fontSize:14,fontWeight:800,color:T.ink}}>{l.customer||'—'}</span>
-                        {conv && <span style={{fontSize:9,fontWeight:900,letterSpacing:.4,color:'#fff',background:T.green,padding:'2px 7px',borderRadius:99,textTransform:'uppercase'}}>Converted · +6</span>}
+                        {conv && <span style={{fontSize:9,fontWeight:900,letterSpacing:.4,color:'#fff',background:T.green,padding:'2px 7px',borderRadius:99,textTransform:'uppercase'}}>Converted · +1 · +5 on install</span>}
                       </div>
                       {l.product && <div style={{fontSize:12,color:T.ink2,marginTop:3}}>{l.product}</div>}
                       <div style={{fontSize:11,color:T.ink4,fontFamily:T.mono,marginTop:3}}>{l.date||'—'}{l.time?' '+l.time:''}{l.contact?' · '+l.contact:''}{conv?' · converted '+_monLabel(cISO.slice(0,7)):''}</div>
@@ -11471,6 +11750,13 @@ function OrderFormScreen({ctx, viewOnly}) {
             <option value="FREE STOCK">FREE STOCK</option>
           </select>
         </div>
+        <label style={{display:'flex',alignItems:'center',gap:10,borderBottom:`1px solid ${T.line}`,padding:'11px 14px',background:isMarriageBooking(o)?'#fff4f8':'#fff',cursor:'pointer'}}>
+          <input type="checkbox" checked={isMarriageBooking(o)} onChange={e=>{const v=e.target.checked; setOrder(prev=>({...prev,marriageBooking:v}));}} style={{width:20,height:20,accentColor:'#c2185b',flexShrink:0,cursor:'pointer'}}/>
+          <div style={{flex:1,minWidth:0}}>
+            <div style={{fontSize:13,fontWeight:700,color:T.ink}}>💍 Marriage booking</div>
+            <div style={{fontSize:11,color:T.ink4,marginTop:2}}>Wedding order — no 4S Premier League minus point if committed in MIS and not yet delivered.</div>
+          </div>
+        </label>
         </>)}
         {/* Staff-only scheme helper — computed live, never saved or printed */}
         <SchemeAdvisorPanel order={o}/>

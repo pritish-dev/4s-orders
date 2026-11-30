@@ -31,7 +31,7 @@ var OPS_SHEET_ID    = '12RtOVqlOicoGlF2oLRBv3wB9eeludiz08AFKbhPcNqs';
 // CRM spreadsheet ("B2C FRANCHISE APP ORDER DETAILS 26-27") — one row per ordered item
 var CRM_SHEET_ID    = '1wFpK-WokcZB6k1vzG7B6JO5TdGHrUwdgvVm_-UQse54';
 var CRM_TAB_NAME    = 'B2C FRANCHISE APP ORDER DETAILS 26-27';
-var SCRIPT_VERSION  = 'v88';   // bump this whenever you redeploy
+var SCRIPT_VERSION  = 'v89';   // bump this whenever you redeploy
 // MIS_Daily tab (in the OPS sheet) — Godrej MIS committed-stock feed, imported by
 // the CRM dashboard (godrej-crm-streamlit) from the daily Godrej MIS e-mail.
 // Keyed by SO_NO (= the order's WON / Godrej SO number).
@@ -1774,6 +1774,7 @@ function handleOrders(p) {
   var cAdv     = colOf(['ADV RECEIVED']);
   var cFollow  = colOf(['FOLLOW-UP DATE','FOLLOW UP DATE','FOLLOWUP DATE']);
   var cOrdType = colOf(['ORDER TYPE','B2C/B2B','ORDER CATEGORY']);
+  var cMarriage= colOf(['MARRIAGE BOOKING','MARRIAGE ORDER','WEDDING BOOKING']);
   var cPoRef   = colOf(['REFERENCE ORDER NO.','REFERENCE ORDER NO']);
   var cDelvSt  = colOf(CRM_H.DELIVERY);
   var cDelItems= colOf(['DELIVERED ITEMS DATA','DELIVERED ITEMS']);
@@ -1920,6 +1921,7 @@ function handleOrders(p) {
         followUp: dstr(r, cFollow),
         salesExec: sval(r, cSales),
         orderType: sval(r, cOrdType) || 'B2C',
+        marriageBooking: /^(yes|true|y|1)$/i.test(sval(r, cMarriage)),
         poRef: sval(r, cPoRef),
         deliveryStatus: sval(r, cDelvSt) || 'Pending',
         deliveredItems: (function () {
@@ -2319,6 +2321,9 @@ var CRM_APP_COLUMNS = [
   ['ROOM MEASUREMENTS', 'ROOMS MEASUREMENTS'],
   ['SITE MEASUREMENTS DATA', 'MEASUREMENTS DATA', 'MEASUREMENTS JSON'],
   ['ORDER TYPE', 'B2C/B2B', 'ORDER CATEGORY'],
+  // Marriage booking flag (YES / blank) — a wedding order is never charged the
+  // 4S Premier League "MIS committed, not closed" minus point.
+  ['MARRIAGE BOOKING', 'MARRIAGE ORDER', 'WEDDING BOOKING'],
   ['LEAD SOURCE'],
   ['CUSTOMER GST NO', 'CUSTOMER GSTIN', 'GST NO', 'GSTIN'],
   ['ALT PHONE', 'ALTERNATE PHONE', 'ALT CONTACT NUMBER', 'ALTERNATE CONTACT NUMBER'],
@@ -3313,6 +3318,7 @@ function _buildOrderRows(o, header, colOf, orderNo, internalNo, orderDateStr, wo
     // ── Extra fields captured by the app (write only if the column exists).
     //    Add these headers to the CRM sheet to capture them.
     put(['ORDER TYPE', 'B2C/B2B', 'ORDER CATEGORY'], o.orderType || 'B2C');
+    put(['MARRIAGE BOOKING', 'MARRIAGE ORDER', 'WEDDING BOOKING'], (o.marriageBooking === true || /^(yes|true|y|1)$/i.test(String(o.marriageBooking || ''))) ? 'YES' : '');
     put(['LEAD SOURCE'], o.awareness || '');            // renamed field — alias of "How did they come to know…"
     put(['CUSTOMER GST NO', 'CUSTOMER GSTIN', 'GST NO', 'GSTIN'], o.gstNumber || '');
     put(['ALT PHONE', 'ALTERNATE PHONE', 'ALT CONTACT NUMBER', 'ALTERNATE CONTACT NUMBER'], o.alt || '');
@@ -5153,12 +5159,12 @@ function handleMonthlyTargets(p) {
     if (!name) return null;
     var key = name.toUpperCase().split(' ')[0].replace(/[^A-Z]/g, '');
     if (!key) return null;
-    if (!people[key]) people[key] = { key: key, name: name.toUpperCase(), target: 0, targetLakh: 0, hasTarget: false, invoiced: 0, orders: 0, weekly: {}, _so: {} };
+    if (!people[key]) people[key] = { key: key, name: name.toUpperCase(), target: 0, targetLakh: 0, hasTarget: false, invoiced: 0, orders: 0, weekly: {}, lines: [], _so: {} };
     return people[key];
   }
 
   // ── 1. Achievement from the SALE INVOICE tab ──
-  var invoiceTab = '', invoiceError = '', invoiceDated = false;
+  var invoiceTab = '', invoiceError = '', invoiceDated = false, invoiceHasSO = false;
   var dimMonth = new Date(year, mIdx + 1, 0).getDate();
   // Day of the month (1–31) of an invoice-date cell, or 0 if it isn't in this month.
   function dayInMonth(v) {
@@ -5210,6 +5216,7 @@ function handleMonthlyTargets(p) {
         // Invoice date → lets the league split achievement into its 7-day weeks.
         var cDate = _mtCol(hk, ['INVOICEDATE', 'INVDATE', 'BILLDATE', 'DATE']);
         invoiceDated = cDate >= 0;
+        invoiceHasSO = cSO >= 0;
         if (cExec < 0) {
           invoiceError = '"' + invoiceTab + '" has no Sales Executive Name column.';
         } else {
@@ -5220,11 +5227,14 @@ function handleMonthlyTargets(p) {
             if (!pr) continue;                                       // blank row
             var amt = _mtNum(row[cTax]);
             pr.invoiced += amt;
-            if (cDate >= 0) {
-              var dd = dayInMonth(row[cDate]);
-              if (dd) { var wk = Math.floor((dd - 1) / 7) + 1; pr.weekly[wk] = (pr.weekly[wk] || 0) + amt; }
-            }
-            if (cSO >= 0) { var so = String(row[cSO] || '').trim(); if (so) pr._so[so] = 1; }
+            var dd = cDate >= 0 ? dayInMonth(row[cDate]) : 0;
+            if (dd) { var wk = Math.floor((dd - 1) / 7) + 1; pr.weekly[wk] = (pr.weekly[wk] || 0) + amt; }
+            var so = cSO >= 0 ? String(row[cSO] == null ? '' : row[cSO]).trim() : '';
+            if (so) pr._so[so] = 1;
+            // One line per invoice row: [Sales Order No, day of month (0 = no date), taxable value].
+            // The 4S Premier League matches the SO No to the order's WON and counts the
+            // bill only once that order is Complete (Installation Done).
+            if (amt) pr.lines.push([so, dd, Math.round(amt * 100) / 100]);
           }
         }
       }
@@ -5296,7 +5306,7 @@ function handleMonthlyTargets(p) {
     return pr;
   }).sort(function (a, b) { return b.invoiced - a.invoiced; });
 
-  return { ok: true, month: mk, monthName: monthName, invoiceTab: invoiceTab, invoiceError: invoiceError, invoiceDated: invoiceDated,
+  return { ok: true, month: mk, monthName: monthName, invoiceTab: invoiceTab, invoiceError: invoiceError, invoiceDated: invoiceDated, invoiceHasSO: invoiceHasSO,
            targetTab: targetTab, targetError: targetError, people: out, scriptVersion: SCRIPT_VERSION };
 }
 
@@ -5490,7 +5500,12 @@ function handleLeagueGet(p) {
     // switching a week off reverts its minus points and switching on re-applies them.
     var negWeeks = {};
     try { negWeeks = JSON.parse(props.getProperty('LEAGUE_NEG_WEEKS') || '{}') || {}; } catch (e) { negWeeks = {}; }
-    return { ok: true, negWeeks: negWeeks, scores: rows, monthlyTarget: target, weeklyTarget: wTarget, salesmanOfMonth: som, rosters: rosters, points: points, removedPlayers: removedPlayers, somPublished: somPublished, somWeights: somWeights, targetWeeks: targetWeeks, disciplineWeeks: disciplineWeeks, scriptVersion: SCRIPT_VERSION };
+    // Bill sales: count bills of orders at "Delivery at Godown" too (admin switch, default off).
+    var billGodown = props.getProperty('LEAGUE_BILL_GODOWN') === 'true';
+    // Admin revisions of minus points, one property per month (LEAGUE_NEGREV_yyyy-mm):
+    // { 'yyyy-mm-dd' (week start): { target: { NAME: pts }, disc: { NAME: { overdue, pendingWon, misOpen } }, ...By/At } }
+    var negRevisions = _leagueNegRevAll(props);
+    return { ok: true, negWeeks: negWeeks, billGodown: billGodown, negRevisions: negRevisions, scores: rows, monthlyTarget: target, weeklyTarget: wTarget, salesmanOfMonth: som, rosters: rosters, points: points, removedPlayers: removedPlayers, somPublished: somPublished, somWeights: somWeights, targetWeeks: targetWeeks, disciplineWeeks: disciplineWeeks, scriptVersion: SCRIPT_VERSION };
   } catch (e) { return { ok: false, error: e.message }; }
 }
 
@@ -5614,6 +5629,16 @@ function _leagueDisciplineAll(props) {
   });
   return all;
 }
+function _leagueNegRevAll(props) {
+  var all = {}, map = props.getProperties();
+  Object.keys(map).forEach(function (k) {
+    if (k.indexOf('LEAGUE_NEGREV_') !== 0) return;
+    var m = {};
+    try { m = JSON.parse(map[k] || '{}') || {}; } catch (e) { m = {}; }
+    Object.keys(m).forEach(function (ws) { all[ws] = m[ws]; });
+  });
+  return all;
+}
 function handleLeagueSettleDisciplineWeeks(body) {
   var by = String((body && body.by) || '').trim();
   var role = _lookupRole(by);
@@ -5729,6 +5754,45 @@ function handleLeagueSaveConfig(body) {
       props.setProperty('LEAGUE_NEG_WEEKS', JSON.stringify(negMap));
       _appendLog(by, '', 'LEAGUE_NEG_WEEK', nwk + ' minus points ' + (nOn === true ? 'ON' : nOn === false ? 'OFF' : 'default'));
     }
+    // Bill sales — include "Delivery at Godown" orders. ADMIN ONLY. body.billGodown = true | false
+    if (body && (body.billGodown === true || body.billGodown === false)) {
+      if (role !== 'admin') return { ok: false, error: 'Only an admin can change the godown switch.' };
+      props.setProperty('LEAGUE_BILL_GODOWN', body.billGodown ? 'true' : 'false');
+      _appendLog(by, '', 'LEAGUE_BILL_GODOWN', body.billGodown ? 'ON' : 'OFF');
+    }
+    // Revise the minus points of one league week (locked / settled weeks included). ADMIN ONLY.
+    // body.negRevision = { week: 'yyyy-mm-dd', section: 'target' | 'disc', players: {…} | null (null → back to auto) }
+    if (body && body.negRevision && typeof body.negRevision === 'object') {
+      if (role !== 'admin') return { ok: false, error: 'Only an admin can revise minus points.' };
+      var nr = body.negRevision;
+      var rwk = String(nr.week || '').slice(0, 10);
+      var sec = String(nr.section || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(rwk) || (Number(rwk.slice(8, 10)) - 1) % 7 !== 0) return { ok: false, error: 'Invalid league week.' };
+      if (sec !== 'target' && sec !== 'disc') return { ok: false, error: 'Invalid section.' };
+      var rkey = 'LEAGUE_NEGREV_' + rwk.slice(0, 7);
+      var revMap = {};
+      try { revMap = JSON.parse(props.getProperty(rkey) || '{}') || {}; } catch (e) { revMap = {}; }
+      var wrev = revMap[rwk] || {};
+      if (nr.players && typeof nr.players === 'object') {
+        var outP = {};
+        var cnt = function (v) { return Math.max(0, Math.min(999, Math.round(Number(v) || 0))); };
+        Object.keys(nr.players).forEach(function (n) {
+          var nm = String(n || '').trim().toUpperCase();
+          if (!nm) return;
+          var pv = nr.players[n];
+          if (sec === 'target') outP[nm] = Math.max(-100, Math.min(100, Math.round(Number(pv) || 0)));
+          else outP[nm] = { overdue: cnt(pv && pv.overdue), pendingWon: cnt(pv && pv.pendingWon), misOpen: cnt(pv && pv.misOpen) };
+        });
+        wrev[sec] = outP;
+        wrev[sec + 'By'] = by;
+        wrev[sec + 'At'] = _fmtDate(new Date(), Session.getScriptTimeZone() || 'Asia/Kolkata', 'yyyy-MM-dd HH:mm:ss');
+      } else {
+        delete wrev[sec]; delete wrev[sec + 'By']; delete wrev[sec + 'At'];
+      }
+      if (wrev.target || wrev.disc) revMap[rwk] = wrev; else delete revMap[rwk];
+      if (Object.keys(revMap).length) props.setProperty(rkey, JSON.stringify(revMap)); else props.deleteProperty(rkey);
+      _appendLog(by, '', 'LEAGUE_NEG_REVISION', rwk + ' ' + sec + ' ' + (nr.players ? JSON.stringify(wrev[sec]) : '(reset to auto)'));
+    }
     // Salesman-of-the-Month calculation weights. ADMIN ONLY.
     if (body && body.somWeights && typeof body.somWeights === 'object') {
       if (role !== 'admin') return { ok: false, error: 'Only an admin can change the Salesman of the Month weights.' };
@@ -5774,7 +5838,7 @@ function handleLeagueSaveConfig(body) {
     // Admin-adjustable point weights. Merge any provided keys over the stored map
     // (validated against the known criteria; values rounded to whole points).
     if (body && body.points && typeof body.points === 'object') {
-      var POINT_KEYS = ['salesConv','review','happyCalling','leadConv','teleConv','teleConvReview','followupMissed','timingPenalty','dressCode','targetWeek','overdueDelivery','pendingWon','misOpen'];
+      var POINT_KEYS = ['salesConv','review','happyCalling','leadConv','leadBooked','leadCompleted','teleConv','teleConvReview','followupMissed','timingPenalty','dressCode','targetWeek','overdueDelivery','pendingWon','misOpen'];
       var pts = {};
       try { pts = JSON.parse(props.getProperty('LEAGUE_POINTS') || '{}') || {}; } catch (e) { pts = {}; }
       POINT_KEYS.forEach(function (k) {
