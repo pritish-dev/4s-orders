@@ -5489,6 +5489,8 @@ function computeSOM(players, people, W, bill){
 }
 // ₹ in lakh, e.g. 1500000 → "₹15.00 L".
 function _lakh(n){ return '₹'+((Number(n)||0)/100000).toFixed(2)+' L'; }
+// Open WhatsApp with a prepared message (the user picks the chat / group).
+function _waShareText(text){ try { window.open('https://wa.me/?text='+encodeURIComponent(text), '_blank'); } catch(e) {} }
 
 // ═══════════════════════════════════════════════════════════
 // MONTHLY TARGET — target vs invoiced achievement, per sales executive
@@ -5510,6 +5512,14 @@ function MonthlyTargetScreen({ctx}) {
   const totA = people.reduce((s2,r)=>s2+(r.invoiced||0),0);
   const totP = totT>0 ? Math.round(totA/totT*1000)/10 : null;
   const pctColor = pc => pc==null ? T.ink4 : (pc>=100 ? T.ok : (pc>=70 ? '#e07b1a' : T.bad));
+  function monthlyTargetText(){
+    const L=['🎯 *Monthly Target vs Achieved — '+mo.label+'*',''];
+    people.forEach(r=>L.push('• *'+r.name+'*: Target '+(r.hasTarget?_lakh(r.target):'—')+' | Achieved '+_lakh(r.invoiced)+' | '+(r.pct==null?'—':r.pct+'%')));
+    L.push('');
+    L.push('*TOTAL*: Target '+(totT>0?_lakh(totT):'—')+' | Achieved '+_lakh(totA)+' | '+(totP==null?'—':totP+'%'));
+    L.push('_Achieved = taxable value invoiced (SALE INVOICE)._');
+    return L.join('\n');
+  }
   const th = {padding:'8px 6px',fontSize:10,fontWeight:800,color:T.ink4,letterSpacing:.4,textAlign:'right',borderBottom:`1px solid ${T.line}`,whiteSpace:'nowrap'};
   const td = {padding:'9px 6px',fontSize:12,fontFamily:T.mono,color:T.ink,textAlign:'right',borderBottom:`1px solid ${T.line}`,whiteSpace:'nowrap'};
   return (
@@ -5585,6 +5595,7 @@ function MonthlyTargetScreen({ctx}) {
               </table>
             </div>
           )}
+          {d && people.length>0 && <button onClick={()=>_waShareText(monthlyTargetText())} style={{width:'100%',height:38,marginTop:10,borderRadius:8,border:'none',background:'#25d366',color:'#fff',fontSize:13,fontWeight:800,cursor:'pointer'}}>Share on WhatsApp</button>}
           {d && <div style={{marginTop:10,fontSize:10.5,color:T.ink4,lineHeight:1.5}}>Achieved = sum of <b>Taxable Value</b> per Sales Executive in <b>{d.invoiceTab||'SALE INVOICE - '+mo.label.split(' ')[0]}</b>. Target from <b>{d.targetTab||'Incentive_Quaterly_Targets'}</b> (in lakh).{st.loading?' Refreshing…':''}</div>}
         </div>
         <div style={{height:28}}/>
@@ -5916,10 +5927,13 @@ function LeagueScreen({ctx}) {
       return { best, names: rows.filter(p=>val(p)===best).map(p=>p.name), all: vs.every(v=>v===best) };
     };
     const d = moTgt.data;
-    let target=0, achieved=0;
-    ps.forEach(p=>{ const tr = d ? targetRowFor(d.people, p) : null; if(!tr) return;
+    // Achieved = the total bill sales (taxable value invoiced, Monthly Target section)
+    // of every Strikers + Titans player — all bills, Delivery at Godown included.
+    let target=0, achieved=0; const seen={};
+    ps.forEach(p=>{ const tr = d ? targetRowFor(d.people, p) : null; if(!tr || seen[tr.key||tr.name]) return;
+      seen[tr.key||tr.name]=1;
       if(tr.target>0) target += tr.target;
-      achieved += leagueBillOf(tr, { soIdx, godown:true }, 1, mo.dim, mo.dim); });     // incl. Delivery at Godown
+      achieved += Number(tr.invoiced)||0; });
     const manNeg = p => (Number(p.man.followupMissed)||0)+(Number(p.man.timingPenalty)||0)+(Number(p.man.dressCode)||0);
     const ordNeg = p => DISCIPLINE_RULES.reduce((s2,x)=>s2+(Number(p.disc[x.key])||0),0);
     const negPts = p => Math.abs((Number(p.man.followupMissed)||0)*PTS.followupMissed + (Number(p.man.timingPenalty)||0)*PTS.timingPenalty + (Number(p.man.dressCode)||0)*PTS.dressCode) + Math.abs(Number(p.disc.pts)||0);
@@ -5930,11 +5944,29 @@ function LeagueScreen({ctx}) {
       leads:    top(p=>Number(p.auto.leadConv)||0, 1),
       updates:  top(ordNeg, -1, p=>p.auto.orderCount>=10),
       updOrders: p=>p.auto.orderCount,
-      discipline: top(manNeg, -1),
+      discipline: top(manNeg, -1),            // shown only when not everyone ties and the figure isn't 0
       negative: top(negPts, 1),
       ps,
     };
   })();
+  function monthSummaryText(){
+    const S=monthSummary; if(!S) return '';
+    const nm=x=>x.names.join(' & ');
+    const L=['🏏 *4S Premier League — '+mo.label+' Summary*',''];
+    L.push('🎯 Monthly Bill Sales Target: *'+(S.target>0?_lakh(S.target):'—')+'*');
+    L.push('🧾 Achieved Bill Sales (incl. Delivery at Godown): *'+_lakh(S.achieved)+'*'+(S.pct!=null?' ('+S.pct+'%)':''));
+    L.push('📊 Score line: *'+wa.team.name+' '+wa.weeks+' – '+wb.weeks+' '+wb.team.name+'*'+(S.ties?' ('+S.ties+' tied)':''));
+    L.push('🏆 Champions of the Month: *'+(mstd.champion?mstd.champion.name:'Tied — no champion')+'*');
+    L.push('🧢 Orange Cap (highest bill sales): *'+(mstd.orangeCap?mstd.orangeCap.name+'* — '+_lakh(mstd.orangeCap.auto.bill):'—*'));
+    L.push('🧢 Blue Cap (most completed orders): *'+(mstd.blueCap?mstd.blueCap.name+'* — '+mstd.blueCap.auto.completed+' completed':'—*'));
+    L.push('⭐ Most reviews: *'+(S.reviews&&S.reviews.best>0?nm(S.reviews)+'* — '+S.reviews.best:'—*'));
+    L.push('🔁 Most leads converted: *'+(S.leads&&S.leads.best>0?nm(S.leads)+'* — '+S.leads.best:'—*'));
+    L.push('✅ Most correct order updates (min. 10 orders): *'+(S.updates?nm(S.updates)+'* — '+S.updates.best+' deduction'+(S.updates.best===1?'':'s'):'No one booked 10 orders*'));
+    if(S.discipline&&!S.discipline.all&&S.discipline.best>0) L.push('👔 Most disciplined: *'+nm(S.discipline)+'* — '+S.discipline.best+' mark'+(S.discipline.best===1?'':'s'));
+    L.push('⚠️ Most negative marks: *'+(S.negative&&S.negative.best>0?nm(S.negative)+'* — −'+S.negative.best+' pts':'None 🎉*'));
+    L.push('🏅 Salesman of the Month: *'+(somShown||'TBD')+'*');
+    return L.join('\n');
+  }
   const [showSom,setShowSom] = useState(false);
   const [somPick,setSomPick] = useState('');
   const [somWDraft,setSomWDraft] = useState({});
@@ -6167,9 +6199,12 @@ function LeagueScreen({ctx}) {
               <Row icon="⭐" label="Most reviews collected" value={S.reviews&&S.reviews.best>0?<>{names(S.reviews)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{S.reviews.best} reviews</div></>:'—'}/>
               <Row icon="🔁" label="Most leads converted" value={S.leads&&S.leads.best>0?<>{names(S.leads)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{S.leads.best} conversions</div></>:'—'}/>
               <Row icon="✅" label="Most correct order updates" sub="fewest order deductions · min. 10 orders" value={S.updates?<>{names(S.updates)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{S.updates.best} deduction{S.updates.best===1?'':'s'}</div></>:<span style={{fontSize:11,color:T.ink4}}>No one booked 10 orders</span>}/>
-              {S.discipline&&!S.discipline.all&&<Row icon="👔" label="Most disciplined" sub="fewest uniform / timing / follow-up marks" value={<>{names(S.discipline)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{S.discipline.best} mark{S.discipline.best===1?'':'s'}</div></>}/>}
+              {S.discipline&&!S.discipline.all&&S.discipline.best>0&&<Row icon="👔" label="Most disciplined" sub="fewest uniform / timing / follow-up marks" value={<>{names(S.discipline)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{S.discipline.best} mark{S.discipline.best===1?'':'s'}</div></>}/>}
               <Row icon="⚠️" label="Most negative marks" value={S.negative&&S.negative.best>0?<>{names(S.negative)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.bad,fontWeight:700}}>−{S.negative.best} pts</div></>:'None 🎉'} color={S.negative&&S.negative.best>0?T.bad:T.ok}/>
               <Row icon="🏅" label="Salesman of the month" value={somShown||'TBD'} color="#b8860b"/>
+              <div style={{padding:'10px 12px',borderTop:`1px solid ${T.line}`}}>
+                <button onClick={()=>_waShareText(monthSummaryText())} style={{width:'100%',height:38,borderRadius:8,border:'none',background:'#25d366',color:'#fff',fontSize:13,fontWeight:800,cursor:'pointer'}}>Share summary on WhatsApp</button>
+              </div>
             </div>
           </div>); })()}
 
