@@ -31,7 +31,7 @@ var OPS_SHEET_ID    = '12RtOVqlOicoGlF2oLRBv3wB9eeludiz08AFKbhPcNqs';
 // CRM spreadsheet ("B2C FRANCHISE APP ORDER DETAILS 26-27") — one row per ordered item
 var CRM_SHEET_ID    = '1wFpK-WokcZB6k1vzG7B6JO5TdGHrUwdgvVm_-UQse54';
 var CRM_TAB_NAME    = 'B2C FRANCHISE APP ORDER DETAILS 26-27';
-var SCRIPT_VERSION  = 'v87';   // bump this whenever you redeploy
+var SCRIPT_VERSION  = 'v88';   // bump this whenever you redeploy
 // MIS_Daily tab (in the OPS sheet) — Godrej MIS committed-stock feed, imported by
 // the CRM dashboard (godrej-crm-streamlit) from the daily Godrej MIS e-mail.
 // Keyed by SO_NO (= the order's WON / Godrej SO number).
@@ -1797,7 +1797,6 @@ function handleOrders(p) {
   // Complimentary gift(s) given with the order — JSON array of { item, qty, price }.
   var cGifts   = colOf(['GIFTS GIVEN','GIFT ITEMS','GIFTS']);
   var cTime    = colOf(CRM_H.TIME);
-  var _crmTz   = (function () { try { return sh.getParent().getSpreadsheetTimeZone(); } catch (e) { return 'Asia/Kolkata'; } })();
   // Per-item columns
   var cICode = colOf(['ITEM CODE','CODE']);
   var cIName = colOf(['PRODUCT NAME']);
@@ -1825,6 +1824,9 @@ function handleOrders(p) {
 
   var lastRow = sh.getLastRow();
   var data    = lastRow >= 2 ? sh.getRange(2, 1, lastRow - 1, ncol).getValues() : [];
+  // What the sheet SHOWS in the Order Time column (see _timeCellStr).
+  var timeDisp = [];
+  if (cTime >= 0 && lastRow >= 2) { try { timeDisp = sh.getRange(2, cTime + 1, lastRow - 1, 1).getDisplayValues(); } catch (e) { timeDisp = []; } }
 
   function cell(r, ci) { return ci >= 0 ? r[ci] : ''; }
   function sval(r, ci) { return String(cell(r, ci) || '').trim(); }
@@ -1935,13 +1937,8 @@ function handleOrders(p) {
         challanNo: sval(r, cChalNo),
         challanDate: dstr(r, cChalDate),
         date: sval(r, cDate),
-        // Time of sale. Sheets may auto-convert "03:45 PM" into a time value, so a
-        // Date cell is formatted back to hh:mm AM/PM.
-        time: (function () {
-          var tv = cell(r, cTime);
-          if (tv instanceof Date && !isNaN(tv.getTime())) return _fmtDate(tv, _crmTz, 'hh:mm a');
-          return String(tv == null ? '' : tv).trim();
-        })(),
+        // Time of sale — "hh:mm AM/PM" in IST (GMT+5:30), see _timeCellStr.
+        time: _timeCellStr(cell(r, cTime), (timeDisp[i] || [])[0]),
         // After-sales service / issue tracking.
         serviceFlag: /^(yes|true|1)$/i.test(sval(r, cSvcFlag)),
         serviceReqNo: sval(r, cSvcReqNo),
@@ -3062,10 +3059,9 @@ function _writeOrderToCRM(o) {
       if (cWon   >= 0 && !existingWon)   existingWon   = String(data[i][cWon]   || '').trim();
       if (cDate  >= 0 && !existingDate)  existingDate  = String(data[i][cDate]  || '').trim();
       if (cTime  >= 0 && !existingTime) {
-        var tv0 = data[i][cTime];
-        existingTime = (tv0 instanceof Date && !isNaN(tv0.getTime()))
-          ? _fmtDate(tv0, (function () { try { return sh.getParent().getSpreadsheetTimeZone(); } catch (e) { return 'Asia/Kolkata'; } })(), 'hh:mm a')
-          : String(tv0 || '').trim();
+        var tdisp0 = '';
+        try { tdisp0 = sh.getRange(i + 2, cTime + 1).getDisplayValue(); } catch (e) {}
+        existingTime = _timeCellStr(data[i][cTime], tdisp0);
       }
       if (cStage >= 0 && !existingStage) existingStage = String(data[i][cStage] || '').trim().toLowerCase();
     }
@@ -3116,14 +3112,14 @@ function _writeOrderToCRM(o) {
   }
 
   var now          = new Date();
-  var todayStr     = now.toLocaleDateString('en-IN', { day:'2-digit', month:'2-digit', year:'2-digit' }).replace(/\//g,'.');
+  var todayStr     = _fmtDate(now, SHOWROOM_TZ, 'dd.MM.yy');            // IST (GMT+5:30)
   var orderDateStr = String(o.date || '') || existingDate || todayStr;   // keep original date on re-save
   // Time of sale: stamped once when the order is first booked (the app sends the
   // moment it was booked, which also covers offline orders synced later) and kept
   // unchanged on every re-save. Older orders that never had a time stay blank, and
   // manual (back-dated) orders aren't stamped with the time they were keyed in.
   var orderTimeStr = existingTime ||
-    ((isExisting || o.manualOrder) ? '' : (String(o.time || '').trim() || _fmtDate(now, 'Asia/Kolkata', 'hh:mm a')));
+    ((isExisting || o.manualOrder) ? '' : (_timeCellStr(o.time, o.time) || _fmtDate(now, SHOWROOM_TZ, 'hh:mm a')));
   o.orderTime = orderTimeStr;
   // WON (Godrej SO No): the client's order-level value is authoritative on every
   // save — an empty string means the user CLEARED it, so it must be blanked, not
@@ -3234,7 +3230,9 @@ function _buildOrderRows(o, header, colOf, orderNo, internalNo, orderDateStr, wo
     // matches this order's rows instead of creating a duplicate. See handleSaveOrder.
     put(CRM_H.CLIENT_ID, o.clientId || '');
     put(CRM_H.DATE, orderDateStr);
-    put(CRM_H.TIME, o.orderTime || '');
+    // Stored as plain text (leading apostrophe) so Sheets keeps "03:45 PM" exactly
+    // as booked in IST instead of converting it to a time-of-day value.
+    put(CRM_H.TIME, o.orderTime ? "'" + o.orderTime : '');
     put(CRM_H.ORDER_NO, orderNo);
     // WON == Godrej SO No. Per-item WON (it.won) wins so a single order can carry
     // several SO numbers across its items; falls back to the order-level WON.
@@ -5485,7 +5483,14 @@ function handleLeagueGet(p) {
     // so no single value outgrows the 9 KB property limit:
     // { 'yyyy-mm-dd' (week start): { end, at, by, players: { NAME: { overdue, pendingWon, misOpen, pts } } } }
     var disciplineWeeks = _leagueDisciplineAll(props);
-    return { ok: true, scores: rows, monthlyTarget: target, weeklyTarget: wTarget, salesmanOfMonth: som, rosters: rosters, points: points, removedPlayers: removedPlayers, somPublished: somPublished, somWeights: somWeights, targetWeeks: targetWeeks, disciplineWeeks: disciplineWeeks, scriptVersion: SCRIPT_VERSION };
+    // Admin switch per league week for the automatic MINUS points (weekly target
+    // missed + order deductions): { 'yyyy-mm-dd' (week start): true | false }.
+    // A week with no entry follows the default — a full 7-day week carries them,
+    // a short week (e.g. 29–30 Nov) does not. Stored results are never edited, so
+    // switching a week off reverts its minus points and switching on re-applies them.
+    var negWeeks = {};
+    try { negWeeks = JSON.parse(props.getProperty('LEAGUE_NEG_WEEKS') || '{}') || {}; } catch (e) { negWeeks = {}; }
+    return { ok: true, negWeeks: negWeeks, scores: rows, monthlyTarget: target, weeklyTarget: wTarget, salesmanOfMonth: som, rosters: rosters, points: points, removedPlayers: removedPlayers, somPublished: somPublished, somWeights: somWeights, targetWeeks: targetWeeks, disciplineWeeks: disciplineWeeks, scriptVersion: SCRIPT_VERSION };
   } catch (e) { return { ok: false, error: e.message }; }
 }
 
@@ -5710,6 +5715,19 @@ function handleLeagueSaveConfig(body) {
       };
       props.setProperty('LEAGUE_SOM_PUBLISHED', JSON.stringify(somMap));
       _appendLog(by, '', 'LEAGUE_SOM', smk + ' ' + somMap[smk].name + (somMap[smk].visible ? ' (visible)' : ' (hidden)'));
+    }
+    // Minus points on / off for one league week. ADMIN ONLY.
+    // body.negWeek = { week: 'yyyy-mm-dd' (week start), on: true | false | null (null → default) }
+    if (body && body.negWeek && typeof body.negWeek === 'object') {
+      if (role !== 'admin') return { ok: false, error: 'Only an admin can switch minus points for a week.' };
+      var nwk = String(body.negWeek.week || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(nwk) || (Number(nwk.slice(8, 10)) - 1) % 7 !== 0) return { ok: false, error: 'Invalid league week.' };
+      var negMap = {};
+      try { negMap = JSON.parse(props.getProperty('LEAGUE_NEG_WEEKS') || '{}') || {}; } catch (e) { negMap = {}; }
+      var nOn = body.negWeek.on;
+      if (nOn === true || nOn === false) negMap[nwk] = nOn; else delete negMap[nwk];
+      props.setProperty('LEAGUE_NEG_WEEKS', JSON.stringify(negMap));
+      _appendLog(by, '', 'LEAGUE_NEG_WEEK', nwk + ' minus points ' + (nOn === true ? 'ON' : nOn === false ? 'OFF' : 'default'));
     }
     // Salesman-of-the-Month calculation weights. ADMIN ONLY.
     if (body && body.somWeights && typeof body.somWeights === 'object') {
@@ -6867,4 +6885,28 @@ function _safeTz(tz) {
 function _fmtDate(d, tz, fmt) {
   try { return Utilities.formatDate(d, _safeTz(tz), fmt); }
   catch (e) { return Utilities.formatDate(d, 'Asia/Kolkata', fmt); }
+}
+
+// ─── Order time of sale: always Indian Standard Time (GMT+5:30) ──────────────
+var SHOWROOM_TZ = 'Asia/Kolkata';
+// Normalise an order TIME cell to "hh:mm AM/PM" (IST). `disp` is what the sheet
+// displays for the cell. Older rows hold a time-of-day VALUE (Sheets converted
+// "03:45 PM"); Apps Script returns that as a Date on 30 Dec 1899, and formatting
+// a date that old in Asia/Kolkata uses the pre-1901 local mean time (+5:53, not
+// +5:30), so the time came back ~23 minutes off — and every re-save wrote the
+// drifted time back. Reading the displayed text avoids that entirely; a real
+// date-time value is formatted in IST.
+function _timeCellStr(v, disp) {
+  var s = String(disp == null ? '' : disp).trim();
+  var m = s.match(/^(\d{1,2})[:.](\d{2})(?:[:.]\d{2}(?:\.\d+)?)?\s*([AaPp])?\.?\s*(?:[Mm]\.?)?$/);
+  if (m) {
+    var h = Number(m[1]), ap = m[3] ? m[3].toUpperCase() : '';
+    if (ap) { if (h === 12) h = 0; if (ap === 'P') h += 12; }
+    if (h < 24) return _pad2(h % 12 || 12) + ':' + m[2] + ' ' + (h < 12 ? 'AM' : 'PM');
+  }
+  if (v instanceof Date && !isNaN(v.getTime())) {
+    if (v.getFullYear() > 1900) return _fmtDate(v, SHOWROOM_TZ, 'hh:mm a');
+    if (!s) return _fmtDate(v, SHOWROOM_TZ, 'hh:mm a');
+  }
+  return s || String(v == null ? '' : v).trim();
 }
