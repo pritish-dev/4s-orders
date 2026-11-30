@@ -31,7 +31,7 @@ var OPS_SHEET_ID    = '12RtOVqlOicoGlF2oLRBv3wB9eeludiz08AFKbhPcNqs';
 // CRM spreadsheet ("B2C FRANCHISE APP ORDER DETAILS 26-27") — one row per ordered item
 var CRM_SHEET_ID    = '1wFpK-WokcZB6k1vzG7B6JO5TdGHrUwdgvVm_-UQse54';
 var CRM_TAB_NAME    = 'B2C FRANCHISE APP ORDER DETAILS 26-27';
-var SCRIPT_VERSION  = 'v90';   // bump this whenever you redeploy
+var SCRIPT_VERSION  = 'v91';   // bump this whenever you redeploy
 // MIS_Daily tab (in the OPS sheet) — Godrej MIS committed-stock feed, imported by
 // the CRM dashboard (godrej-crm-streamlit) from the daily Godrej MIS e-mail.
 // Keyed by SO_NO (= the order's WON / Godrej SO number).
@@ -5769,9 +5769,25 @@ function handleLeagueSaveConfig(body) {
       if (cwe > _fmtDate(new Date(), ctz, 'yyyy-MM-dd')) return { ok: false, error: 'A week can only be closed on its last day.' };
       var closedMap = {};
       try { closedMap = JSON.parse(props.getProperty('LEAGUE_CLOSED_WEEKS') || '{}') || {}; } catch (e) { closedMap = {}; }
-      if (!closedMap[cwk]) closedMap[cwk] = { by: by, at: _fmtDate(new Date(), ctz, 'yyyy-MM-dd HH:mm:ss') };
-      props.setProperty('LEAGUE_CLOSED_WEEKS', JSON.stringify(closedMap));
-      _appendLog(by, '', 'LEAGUE_CLOSE_WEEK', cwk);
+      if (body.closeWeek.open === true) {
+        // Reopen: only a week closed early, and only while it is still its last day.
+        if (!closedMap[cwk]) return { ok: false, error: 'This week was not closed early.' };
+        if (cwe < _fmtDate(new Date(), ctz, 'yyyy-MM-dd')) return { ok: false, error: 'The week has already ended — it can no longer be reopened.' };
+        delete closedMap[cwk];
+        props.setProperty('LEAGUE_CLOSED_WEEKS', JSON.stringify(closedMap));
+        // Remove the points applied at closing so they are applied afresh later.
+        var tw = {};
+        try { tw = JSON.parse(props.getProperty('LEAGUE_TARGET_WEEKS') || '{}') || {}; } catch (e) { tw = {}; }
+        if (tw[cwk]) { delete tw[cwk]; props.setProperty('LEAGUE_TARGET_WEEKS', JSON.stringify(tw)); }
+        var dkey = 'LEAGUE_DISC_' + cwk.slice(0, 7), dm = {};
+        try { dm = JSON.parse(props.getProperty(dkey) || '{}') || {}; } catch (e) { dm = {}; }
+        if (dm[cwk]) { delete dm[cwk]; props.setProperty(dkey, JSON.stringify(dm)); }
+        _appendLog(by, '', 'LEAGUE_REOPEN_WEEK', cwk);
+      } else {
+        if (!closedMap[cwk]) closedMap[cwk] = { by: by, at: _fmtDate(new Date(), ctz, 'yyyy-MM-dd HH:mm:ss') };
+        props.setProperty('LEAGUE_CLOSED_WEEKS', JSON.stringify(closedMap));
+        _appendLog(by, '', 'LEAGUE_CLOSE_WEEK', cwk);
+      }
     }
     // Bill sales — include "Delivery at Godown" orders. ADMIN ONLY. body.billGodown = true | false
     if (body && (body.billGodown === true || body.billGodown === false)) {
