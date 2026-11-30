@@ -5953,6 +5953,37 @@ function LeagueScreen({ctx}) {
   // feature the name was set by hand — keep showing that for the current month
   // until the admin publishes / hides a result.
   const somShown = somPub ? (somPub.visible ? somPub.name : '') : (monthOff===0 ? ((league&&league.salesmanOfMonth)||'') : '');
+  // ── Month summary — shown once every week of the month is closed ──
+  const monthClosed = mstd.weekResults.length>0 && mstd.weekResults.every(r=>r.done);
+  const monthSummary = (()=>{
+    if(!monthClosed) return null;
+    const ps = mstd.monthStd.teams.reduce((acc,t)=>acc.concat(t.players.map(p=>({...p,team:t}))),[]);
+    // Leaders on a figure: every player tied on the best value (null if the best is not worth showing).
+    const top = (val, dir, ok) => {
+      const rows = ps.filter(p=>!ok||ok(p)); if(!rows.length) return null;
+      const vs = rows.map(val); const best = dir>0 ? Math.max(...vs) : Math.min(...vs);
+      return { best, names: rows.filter(p=>val(p)===best).map(p=>p.name), all: vs.every(v=>v===best) };
+    };
+    const d = moTgt.data;
+    let target=0, achieved=0;
+    ps.forEach(p=>{ const tr = d ? targetRowFor(d.people, p) : null; if(!tr) return;
+      if(tr.target>0) target += tr.target;
+      achieved += leagueBillOf(tr, { soIdx, godown:true }, 1, mo.dim, mo.dim); });     // incl. Delivery at Godown
+    const manNeg = p => (Number(p.man.followupMissed)||0)+(Number(p.man.timingPenalty)||0)+(Number(p.man.dressCode)||0);
+    const ordNeg = p => DISCIPLINE_RULES.reduce((s2,x)=>s2+(Number(p.disc[x.key])||0),0);
+    const negPts = p => Math.abs((Number(p.man.followupMissed)||0)*PTS.followupMissed + (Number(p.man.timingPenalty)||0)*PTS.timingPenalty + (Number(p.man.dressCode)||0)*PTS.dressCode) + Math.abs(Number(p.disc.pts)||0);
+    const ties = mstd.weekResults.filter(r=>r.done && !r.winner).length;
+    return {
+      target, achieved, pct: target>0 ? Math.round(achieved/target*1000)/10 : null, ties,
+      reviews:  top(p=>Number(p.man.reviews)||0, 1),
+      leads:    top(p=>Number(p.auto.leadConv)||0, 1),
+      updates:  top(ordNeg, -1, p=>p.auto.orderCount>=10),
+      updOrders: p=>p.auto.orderCount,
+      discipline: top(manNeg, -1),
+      negative: top(negPts, 1),
+      ps,
+    };
+  })();
   const [showSom,setShowSom] = useState(false);
   const [somPick,setSomPick] = useState('');
   const [somWDraft,setSomWDraft] = useState({});
@@ -6156,6 +6187,40 @@ function LeagueScreen({ctx}) {
             </div>
           )}
         </div>
+
+        {/* Month summary — once every week of the month is closed */}
+        {monthSummary&&(()=>{ const S=monthSummary; const names=x=>x.names.join(' & ');
+          const Row=({icon,label,value,sub,color})=>(
+            <div style={{display:'flex',alignItems:'flex-start',gap:10,padding:'8px 12px',borderTop:`1px solid ${T.line}`}}>
+              <span style={{fontSize:16,width:22,textAlign:'center',flexShrink:0}}>{icon}</span>
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{fontSize:10,fontWeight:800,color:T.ink4,letterSpacing:.4,textTransform:'uppercase'}}>{label}</div>
+                {sub&&<div style={{fontSize:9.5,color:T.ink4,marginTop:1}}>{sub}</div>}
+              </div>
+              <div style={{fontSize:13,fontWeight:900,color:color||T.ink,textAlign:'right',maxWidth:'55%'}}>{value}</div>
+            </div>);
+          const [ta,tb]=[wa,wb];
+          return (
+          <div style={{padding:'8px 16px 2px'}}>
+            <div style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:12,overflow:'hidden',boxShadow:'0 2px 10px rgba(0,0,0,.05)'}}>
+              <div style={{background:'linear-gradient(100deg,#0b2a6b 0%,#12173a 50%,#7a1420 100%)',color:'#fff',padding:'10px 12px'}}>
+                <div style={{fontSize:9.5,fontWeight:800,letterSpacing:1.2,opacity:.85}}>📊 MONTH SUMMARY</div>
+                <div style={{fontSize:16,fontWeight:900}}>{mo.label} · all weeks closed</div>
+              </div>
+              <Row icon="🎯" label="Monthly bill sales target" value={S.target>0?_fmtAmt(S.target):'—'}/>
+              <Row icon="🧾" label="Achieved bill sales" sub="incl. Delivery at Godown orders" value={_fmtAmt(S.achieved)+(S.pct!=null?' · '+S.pct+'%':'')} color={S.pct!=null&&S.pct>=100?T.ok:T.ink}/>
+              <Row icon="🏏" label="Score line" sub={'weeks won'+(S.ties?' · '+S.ties+' tied':'')} value={<span>{ta.team.name.replace('4S ','')} <span style={{fontFamily:T.mono}}>{ta.weeks} – {tb.weeks}</span> {tb.team.name.replace('4S ','')}</span>}/>
+              <Row icon="🏆" label="Champions of the month" value={mstd.champion?mstd.champion.name:'Tied — no champion'} color={mstd.champion?mstd.champion.accent:T.ink3}/>
+              <Row icon="🧢" label="Orange Cap" sub="highest bill sales" value={mstd.orangeCap?<>{mstd.orangeCap.name}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{_fmtAmt(mstd.orangeCap.auto.bill)}</div></>:'—'} color="#e07b1a"/>
+              <Row icon="🧢" label="Blue Cap" sub="most completed orders" value={mstd.blueCap?<>{mstd.blueCap.name}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{mstd.blueCap.auto.completed} completed</div></>:'—'} color="#1560d0"/>
+              <Row icon="⭐" label="Most reviews collected" value={S.reviews&&S.reviews.best>0?<>{names(S.reviews)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{S.reviews.best} reviews</div></>:'—'}/>
+              <Row icon="🔁" label="Most leads converted" value={S.leads&&S.leads.best>0?<>{names(S.leads)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{S.leads.best} conversions</div></>:'—'}/>
+              <Row icon="✅" label="Most correct order updates" sub="fewest order deductions · min. 10 orders" value={S.updates?<>{names(S.updates)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{S.updates.best} deduction{S.updates.best===1?'':'s'}</div></>:<span style={{fontSize:11,color:T.ink4}}>No one booked 10 orders</span>}/>
+              {S.discipline&&!S.discipline.all&&<Row icon="👔" label="Most disciplined" sub="fewest uniform / timing / follow-up marks" value={<>{names(S.discipline)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{S.discipline.best} mark{S.discipline.best===1?'':'s'}</div></>}/>}
+              <Row icon="⚠️" label="Most negative marks" value={S.negative&&S.negative.best>0?<>{names(S.negative)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.bad,fontWeight:700}}>−{S.negative.best} pts</div></>:'None 🎉'} color={S.negative&&S.negative.best>0?T.bad:T.ok}/>
+              <Row icon="🏅" label="Salesman of the month" value={somShown||'TBD'} color="#b8860b"/>
+            </div>
+          </div>); })()}
 
         {/* Weekly battles — one battle per week, running from the 1st of the month */}
         <div style={{padding:'8px 16px 2px'}}>
