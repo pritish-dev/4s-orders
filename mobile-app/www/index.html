@@ -5681,7 +5681,7 @@ function LeagueScreen({ctx}) {
   const negDefault = leagueNegDefault(selWeek.startISO);
   const negSet     = Object.prototype.hasOwnProperty.call((league&&league.negWeeks)||{}, selWeek.startISO);
   const [negBusy,setNegBusy] = useState(false);
-  async function setNegWeek(on){ setNegBusy(true); await doSaveLeagueConfig({ negWeek:{ week:selWeek.startISO, on } }); setNegBusy(false); }
+  async function setNegWeek(on, ws){ setNegBusy(ws||selWeek.startISO); await doSaveLeagueConfig({ negWeek:{ week:ws||selWeek.startISO, on } }); setNegBusy(false); }
   const discRows = (()=>{
     if(selWeek.endISO<DISCIPLINE_FROM || selWeek.startISO>today) return null;
     const asOf = selWeek.endISO<today ? selWeek.endISO : today;
@@ -5973,10 +5973,10 @@ function LeagueScreen({ctx}) {
               </div>
               {isAdmin&&(
                 <div style={{display:'flex',flexDirection:'column',gap:4,alignItems:'flex-end'}}>
-                  <button disabled={negBusy} onClick={()=>setNegWeek(!negOn)} style={{fontSize:11,fontWeight:800,padding:'6px 10px',borderRadius:8,border:'none',cursor:negBusy?'default':'pointer',background:negOn?T.ok:T.bad,color:'#fff',opacity:negBusy?.6:1,whiteSpace:'nowrap'}}>
+                  <button disabled={!!negBusy} onClick={()=>setNegWeek(!negOn)} style={{fontSize:11,fontWeight:800,padding:'6px 10px',borderRadius:8,border:'none',cursor:negBusy?'default':'pointer',background:negOn?T.ok:T.bad,color:'#fff',opacity:negBusy?.6:1,whiteSpace:'nowrap'}}>
                     {negBusy?'Saving…':(negOn?'Turn off / revert':'Apply minus points')}
                   </button>
-                  {negSet&&<button disabled={negBusy} onClick={()=>setNegWeek(null)} style={{fontSize:9.5,fontWeight:700,padding:0,border:'none',background:'none',color:T.ink4,textDecoration:'underline',cursor:'pointer'}}>Reset to default</button>}
+                  {negSet&&<button disabled={!!negBusy} onClick={()=>setNegWeek(null)} style={{fontSize:9.5,fontWeight:700,padding:0,border:'none',background:'none',color:T.ink4,textDecoration:'underline',cursor:'pointer'}}>Reset to default</button>}
                 </div>
               )}
             </div>
@@ -6280,6 +6280,29 @@ function LeagueScreen({ctx}) {
                     {weeklyTarget!==''&&Number(weeklyTarget)>0&&<button onClick={()=>{setWeeklyTarget('0');doSaveLeagueConfig({weeklyTarget:0});}} style={{marginTop:4,fontSize:10,color:T.ink4,background:'none',border:'none',textDecoration:'underline',cursor:'pointer',padding:0}}>clear (use monthly)</button>}
                   </div>
                 </div>
+                {/* Minus points per week — admin switch (short weeks are off by default) */}
+                {isAdmin&&(
+                  <div style={{border:`1px solid ${T.line}`,borderRadius:8,padding:'10px 12px',marginBottom:12,background:T.paper2||'#f7f7f8'}}>
+                    <div style={{fontSize:11,fontWeight:800,color:T.ink,letterSpacing:.3}}>➖ MINUS POINTS BY WEEK · {mo.label.toUpperCase()}</div>
+                    <div style={{fontSize:9.5,color:T.ink4,margin:'1px 0 8px',lineHeight:1.45}}>Automatic minus points (weekly target missed, order deductions). Full 7-day weeks are ON by default, shorter weeks OFF. Turning a week OFF reverts minus points already applied; turning it ON applies them.</div>
+                    {mo.weeks.map(w=>{
+                      const on=leagueNegOn(league, w.startISO), def=leagueNegDefault(w.startISO);
+                      const set=Object.prototype.hasOwnProperty.call((league&&league.negWeeks)||{}, w.startISO);
+                      const busy=negBusy===w.startISO;
+                      return (
+                        <div key={w.startISO} style={{display:'flex',alignItems:'center',gap:8,padding:'7px 0',borderBottom:`1px solid ${T.line}`}}>
+                          <div style={{flex:1,minWidth:0}}>
+                            <div style={{fontSize:12,fontWeight:800,color:T.ink}}>{w.label} <span style={{fontSize:10,fontWeight:600,color:T.ink4}}>· {w.range} · {w.days} day{w.days===1?'':'s'}</span></div>
+                            <div style={{fontSize:9.5,color:T.ink4}}>{set?('Set by admin · default '+(def?'ON':'OFF')):('Default'+(def?'':' (short week)'))}{set&&<> · <span onClick={()=>!negBusy&&setNegWeek(null, w.startISO)} style={{textDecoration:'underline',cursor:'pointer'}}>reset</span></>}</div>
+                          </div>
+                          <button disabled={!!negBusy} onClick={()=>setNegWeek(!on, w.startISO)} style={{flexShrink:0,minWidth:64,height:28,padding:'0 10px',borderRadius:14,border:'none',fontSize:11,fontWeight:800,cursor:negBusy?'default':'pointer',background:on?T.bad:T.ok,color:'#fff',opacity:negBusy&&!busy?.5:1}}>
+                            {busy?'…':(on?'ON':'OFF')}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
                 {/* Points system — admin adjusts the points each criterion is worth */}
                 <div style={{border:`1px solid ${T.line}`,borderRadius:8,padding:'10px 12px',marginBottom:12,background:T.paper2||'#f7f7f8'}}>
                   <div style={{fontSize:11,fontWeight:800,color:T.ink,letterSpacing:.3}}>🎯 POINTS SYSTEM</div>
