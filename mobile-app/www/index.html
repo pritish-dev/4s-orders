@@ -6054,6 +6054,10 @@ function LeagueScreen({ctx}) {
     return {
       target, achieved, pct: target>0 ? Math.round(achieved/target*1000)/10 : null, ties,
       reviews:  top(p=>Number(p.man.reviews)||0, 1),
+      // Orders booked this month by each salesperson — B2B and FREE STOCK excluded
+      // (leagueAuto skips them), cancelled / draft orders not counted.
+      mostOrders: top(p=>Number(p.auto.orderCount)||0, 1),
+      topValue:   top(p=>Math.round(Number(p.auto.basic)||0), 1),
       leads:    top(p=>Number(p.auto.leadConv)||0, 1),
       updates:  top(ordNeg, -1, p=>p.auto.orderCount>=10),
       updOrders: p=>p.auto.orderCount,
@@ -6076,6 +6080,8 @@ function LeagueScreen({ctx}) {
       ['Champions of the Month', mstd.champion?mstd.champion.name:'Tied - no champion', ''],
       ['Orange Cap', mstd.orangeCap?mstd.orangeCap.name:'-', mstd.orangeCap?'Highest bill sales: '+_lakhPdf(mstd.orangeCap.auto.bill):'Highest bill sales'],
       ['Blue Cap', mstd.blueCap?mstd.blueCap.name:'-', mstd.blueCap?mstd.blueCap.auto.completed+' orders closed (booked this month)':'Most orders closed (booked this month)'],
+      ['Most orders booked', S.mostOrders&&S.mostOrders.best>0?nm(S.mostOrders):'-', S.mostOrders&&S.mostOrders.best>0?S.mostOrders.best+' orders (excl. B2B & Free Stock)':'excl. B2B & Free Stock'],
+      ['Highest order value booked', S.topValue&&S.topValue.best>0?nm(S.topValue):'-', S.topValue&&S.topValue.best>0?_lakhPdf(S.topValue.best)+' total orders booked (excl. B2B & Free Stock)':'excl. B2B & Free Stock'],
       ['Most reviews collected', S.reviews&&S.reviews.best>0?nm(S.reviews):'-', S.reviews&&S.reviews.best>0?S.reviews.best+' reviews':''],
       ['Most leads converted', S.leads&&S.leads.best>0?nm(S.leads):'-', S.leads&&S.leads.best>0?S.leads.best+' conversions':''],
       ['Most correct order updates', S.updates?nm(S.updates):'No one booked 10 orders', S.updates?S.updates.best+' order deduction(s) - min. 10 orders':'min. 10 orders'],
@@ -6097,6 +6103,8 @@ function LeagueScreen({ctx}) {
     L.push('🏆 Champions of the Month: *'+(mstd.champion?mstd.champion.name:'Tied — no champion')+'*');
     L.push('🧢 Orange Cap (highest bill sales): *'+(mstd.orangeCap?mstd.orangeCap.name+'* — '+_lakh(mstd.orangeCap.auto.bill):'—*'));
     L.push('🧢 Blue Cap (most orders closed, booked this month): *'+(mstd.blueCap?mstd.blueCap.name+'* — '+mstd.blueCap.auto.completed+' completed':'—*'));
+    L.push('📦 Most orders booked (excl. B2B & Free Stock): *'+(S.mostOrders&&S.mostOrders.best>0?nm(S.mostOrders)+'* — '+S.mostOrders.best+' orders':'—*'));
+    L.push('💰 Highest order value booked (excl. B2B & Free Stock): *'+(S.topValue&&S.topValue.best>0?nm(S.topValue)+'* — '+_lakh(S.topValue.best):'—*'));
     L.push('⭐ Most reviews: *'+(S.reviews&&S.reviews.best>0?nm(S.reviews)+'* — '+S.reviews.best:'—*'));
     L.push('🔁 Most leads converted: *'+(S.leads&&S.leads.best>0?nm(S.leads)+'* — '+S.leads.best:'—*'));
     L.push('✅ Most correct order updates (min. 10 orders): *'+(S.updates?nm(S.updates)+'* — '+S.updates.best+' deduction'+(S.updates.best===1?'':'s'):'No one booked 10 orders*'));
@@ -6334,6 +6342,8 @@ function LeagueScreen({ctx}) {
               <Row icon="🏆" label="Champions of the month" value={mstd.champion?mstd.champion.name:'Tied — no champion'} color={mstd.champion?mstd.champion.accent:T.ink3}/>
               <Row icon="🧢" label="Orange Cap" sub="highest bill sales" value={mstd.orangeCap?<>{mstd.orangeCap.name}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{_fmtAmt(mstd.orangeCap.auto.bill)}</div></>:'—'} color="#e07b1a"/>
               <Row icon="🧢" label="Blue Cap" sub="most orders closed (booked this month)" value={mstd.blueCap?<>{mstd.blueCap.name}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{mstd.blueCap.auto.completed} completed</div></>:'—'} color="#1560d0"/>
+              <Row icon="📦" label="Most orders booked" sub="excl. B2B & Free Stock" value={S.mostOrders&&S.mostOrders.best>0?<>{names(S.mostOrders)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{S.mostOrders.best} orders</div></>:'—'}/>
+              <Row icon="💰" label="Highest order value booked" sub="total orders booked · excl. B2B & Free Stock" value={S.topValue&&S.topValue.best>0?<>{names(S.topValue)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{_fmtAmt(S.topValue.best)}</div></>:'—'}/>
               <Row icon="⭐" label="Most reviews collected" value={S.reviews&&S.reviews.best>0?<>{names(S.reviews)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{S.reviews.best} reviews</div></>:'—'}/>
               <Row icon="🔁" label="Most leads converted" value={S.leads&&S.leads.best>0?<>{names(S.leads)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{S.leads.best} conversions</div></>:'—'}/>
               <Row icon="✅" label="Most correct order updates" sub="fewest order deductions · min. 10 orders" value={S.updates?<>{names(S.updates)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{S.updates.best} deduction{S.updates.best===1?'':'s'}</div></>:<span style={{fontSize:11,color:T.ink4}}>No one booked 10 orders</span>}/>
