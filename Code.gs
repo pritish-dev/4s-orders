@@ -31,7 +31,7 @@ var OPS_SHEET_ID    = '12RtOVqlOicoGlF2oLRBv3wB9eeludiz08AFKbhPcNqs';
 // CRM spreadsheet ("B2C FRANCHISE APP ORDER DETAILS 26-27") — one row per ordered item
 var CRM_SHEET_ID    = '1wFpK-WokcZB6k1vzG7B6JO5TdGHrUwdgvVm_-UQse54';
 var CRM_TAB_NAME    = 'B2C FRANCHISE APP ORDER DETAILS 26-27';
-var SCRIPT_VERSION  = 'v92';   // bump this whenever you redeploy
+var SCRIPT_VERSION  = 'v93';   // bump this whenever you redeploy
 // MIS_Daily tab (in the OPS sheet) — Godrej MIS committed-stock feed, imported by
 // the CRM dashboard (godrej-crm-streamlit) from the daily Godrej MIS e-mail.
 // Keyed by SO_NO (= the order's WON / Godrej SO number).
@@ -5170,8 +5170,8 @@ function handleMonthlyTargets(p) {
   // ── 1. Achievement from the SALE INVOICE tab ──
   var invoiceTab = '', invoiceError = '', invoiceDated = false, invoiceHasSO = false;
   var dimMonth = new Date(year, mIdx + 1, 0).getDate();
-  // Day of the month (1–31) of an invoice-date cell, or 0 if it isn't in this month.
-  function dayInMonth(v) {
+  // Invoice-date cell → { y, m (0–11), d }, or null when blank / unreadable.
+  function parseInvDate(v) {
     var y, m, d;
     if (v instanceof Date) { y = v.getFullYear(); m = v.getMonth(); d = v.getDate(); }
     else {
@@ -5179,9 +5179,14 @@ function handleMonthlyTargets(p) {
       if ((mm = t.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/))) { y = +mm[1]; m = +mm[2] - 1; d = +mm[3]; }
       else if ((mm = t.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})/))) { d = +mm[1]; m = +mm[2] - 1; y = +mm[3]; if (y < 100) y += 2000; }
       else if ((mm = t.match(/^(\d{1,2})[-\s]([A-Za-z]{3})[A-Za-z]*[-\s,]+(\d{2,4})/))) { d = +mm[1]; m = _mtMonthOf(mm[2]); y = +mm[3]; if (y < 100) y += 2000; }
-      else return 0;
+      else return null;
     }
-    return (y === year && m === mIdx && d >= 1 && d <= dimMonth) ? d : 0;
+    return (m >= 0 && m <= 11) ? { y: y, m: m, d: d } : null;
+  }
+  // Day of the month (1–31) of an invoice-date cell, or 0 if it isn't in this month.
+  function dayInMonth(v) {
+    var p = parseInvDate(v);
+    return (p && p.y === year && p.m === mIdx && p.d >= 1 && p.d <= dimMonth) ? p.d : 0;
   }
   try {
     var best = null, bestRank = -1;
@@ -5220,6 +5225,9 @@ function handleMonthlyTargets(p) {
         // Invoice date → lets the league split achievement into its 7-day weeks.
         var cDate = _mtCol(hk, ['INVOICEDATE', 'INVDATE', 'BILLDATE', 'DATE']);
         var cInv  = _mtCol(hk, ['INVOICENO', 'INVOICENUMBER', 'INVNO', 'BILLNO', 'BILLNUMBER', 'DOCUMENTNO']);
+        // Customer code — only WFX customer bills are showroom sales (same rule as
+        // the CRM's "Monthly Sales from Invoices (without Tax)").
+        var cCust = _mtCol(hk, ['CUSTOMERCODENAME', 'CUSTOMERCODE', 'BILLCODE', 'CUSTOMERNAME', 'CUSTOMER']);
         invoiceDated = cDate >= 0;
         invoiceHasSO = cSO >= 0;
         if (cExec < 0) {
@@ -5230,7 +5238,10 @@ function handleMonthlyTargets(p) {
           // invoice, or a merged cell) takes the executive / SO No / date of the row
           // above when it belongs to the same invoice; otherwise it is shown under
           // UNASSIGNED instead of being silently dropped. Totals rows are skipped.
-          var last = { inv: '', exec: '', so: '', date: '' };
+          // Rows are counted exactly like the CRM's "Monthly Sales from Invoices
+          // (without Tax)" total: only WFX customer codes, and only invoices dated in
+          // the selected month & year (a blank / unreadable date is kept).
+          var last = { inv: '', exec: '', so: '', date: '', cust: '' };
           for (var i = hRow + 1; i < vals.length; i++) {
             var row = vals[i];
             if (row.some(function (c) { return typeof c === 'string' && /^\s*(GRAND\s*|SUB\s*)?TOTAL\b/i.test(c); })) continue;   // totals row
@@ -5238,6 +5249,16 @@ function handleMonthlyTargets(p) {
             var inv = cInv >= 0 ? String(row[cInv] == null ? '' : row[cInv]).trim() : '';
             var execRaw = String(row[cExec] == null ? '' : row[cExec]).trim();
             var sameInv = !!inv && inv === last.inv;
+            var cust = cCust >= 0 ? String(row[cCust] == null ? '' : row[cCust]).trim().toUpperCase() : '';
+            if (!cust && sameInv) cust = last.cust;
+            var rowDate = (cDate >= 0 && String(row[cDate] == null ? '' : row[cDate]).trim()) ? row[cDate] : (sameInv ? last.date : '');
+            var pd = rowDate ? parseInvDate(rowDate) : null;
+            var skipRow = (cCust >= 0 && cust.indexOf('WFX') !== 0) ||           // not a WFX customer bill
+                          (pd && (pd.y !== year || pd.m !== mIdx));              // dated in another month / year
+            if (skipRow) {
+              if (inv) last = { inv: inv, exec: '', so: '', date: rowDate, cust: cust };   // its continuation lines are skipped too
+              continue;
+            }
             if (!execRaw) {
               if (!amt) continue;                                    // blank row
               var hasDate = cDate >= 0 && String(row[cDate] == null ? '' : row[cDate]).trim() !== '';
@@ -5254,7 +5275,7 @@ function handleMonthlyTargets(p) {
             if (dd) { var wk = Math.floor((dd - 1) / 7) + 1; pr.weekly[wk] = (pr.weekly[wk] || 0) + amt; }
             var so = cSO >= 0 ? String(row[cSO] == null ? '' : row[cSO]).trim() : '';
             if (!so && sameInv) so = last.so;
-            if (inv || execRaw) last = { inv: inv || last.inv, exec: execRaw, so: so, date: dateCell };
+            if (inv || execRaw) last = { inv: inv || last.inv, exec: execRaw, so: so, date: dateCell, cust: cust };
             if (so) pr._so[so] = 1;
             // One line per invoice row: [Sales Order No, day of month (0 = no date), taxable value].
             // The 4S Premier League matches the SO No to the order's WON and counts the
