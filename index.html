@@ -2879,12 +2879,14 @@ function isOrderCompleted(o) {
 // order can be scheduled for delivery. Returns the list of still-missing fields
 // (empty for a non-B2B order, or a B2B order that has them all). The challan
 // amount lives in the `earnest` field (see isB2B above).
-// A FREE STOCK order, or one paid by "Delivery Challan", works the same way for
-// its Challan No + date: optional at booking (status Pending), mandatory before
-// the order moves into delivery (e.g. "Delivery at Godown").
-function b2bDeliveryMissing(o) {
+// An order paid by "Delivery Challan" works the same way for its Challan No +
+// date: optional at booking (status Pending), mandatory before the order moves
+// into delivery. A FREE STOCK order never requires the challan, and no order
+// needs it to be marked "Delivery at Godown" — pass the target status as `ds`.
+function b2bDeliveryMissing(o, ds) {
+  if (/^delivery at godown/i.test(String(ds || (o && o.deliveryStatus) || '').trim())) return [];
   if (!isB2B(o)) {
-    if (!isFreeStock(o) && !isChallanPayment(o)) return [];
+    if (isFreeStock(o) || !isChallanPayment(o)) return [];
     const m = [];
     if (!String((o && o.challanNo) || '').trim()) m.push('Challan No');
     if (!String((o && o.challanDate) || '').trim()) m.push('Challan Date');
@@ -3078,7 +3080,7 @@ function ChallanFields({ o, setOrder }) {
   // (the stock is delivered at the godown against that challan).
   if (isFreeStock(o)) return (
     <React.Fragment>
-      <div style={{padding:'9px 14px',background:T.paper,borderBottom:`1px solid ${T.line}`,fontSize:11,color:T.ink3,lineHeight:1.45}}>This is a <b>FREE STOCK</b> order — no payment details are needed. It is delivered at the <b>godown</b> against a <b>delivery challan</b>: enter the <b>Challan No</b> and date (required when marking <b>Delivery at Godown</b>).</div>
+      <div style={{padding:'9px 14px',background:T.paper,borderBottom:`1px solid ${T.line}`,fontSize:11,color:T.ink3,lineHeight:1.45}}>This is a <b>FREE STOCK</b> order — no payment details are needed. It is delivered at the <b>godown</b> against a <b>delivery challan</b>: enter the <b>Challan No</b> and date if available (optional).</div>
       <div style={{display:'flex',borderBottom:`1px solid ${T.line}`,background:'#fff'}}>
         <div style={{flex:1,borderRight:`1px solid ${T.line}`}}>
           <Field label="Challan No" value={o.challanNo} onChange={v=>setF('challanNo',v)} mono/>
@@ -10943,7 +10945,7 @@ function OrderFormScreen({ctx, viewOnly}) {
     // mandatory before it can move into delivery — enforce them the moment the
     // order is scheduled (any status other than Pending).
     if(!/^pending$/i.test(val) && !/^cancel/i.test(val)){
-      const miss=b2bDeliveryMissing(o);
+      const miss=b2bDeliveryMissing(o,val);
       if(miss.length){ ctx.showToast('Fill the challan details first — '+miss.join(', ')+' required before "'+val+'"','bad'); return; }
     }
     if(/partial/i.test(val)){ setPartialPicker(true); return; }
@@ -11323,12 +11325,12 @@ function OrderFormScreen({ctx, viewOnly}) {
     // No / Date / Amount are NOT required to place the order. Manual (paper-replica)
     // orders don't require money receipt numbers either — in some special cases the
     // payment method is decided later.
-    // FREE STOCK / "Delivery Challan" orders: Challan No + date are optional while
+    // "Delivery Challan" orders: Challan No + date are optional while
     // the delivery status is Pending, and required once the order moves into
-    // delivery (e.g. "Delivery at Godown").
+    // delivery (never for FREE STOCK, never for "Delivery at Godown").
     if(!isB2B(o) && (isFreeStock(o) || isChallanPayment(o))){
       const ds=String(o.deliveryStatus||'Pending').trim();
-      if(!/^pending$/i.test(ds) && !/^cancel/i.test(ds)) b2bDeliveryMissing(o).forEach(m=>add('payment',m+' is required for "'+ds+'"'));
+      if(!/^pending$/i.test(ds) && !/^cancel/i.test(ds)) b2bDeliveryMissing(o,ds).forEach(m=>add('payment',m+' is required for "'+ds+'"'));
     }
     if(!isB2B(o) && !isFreeStock(o) && !isChallanPayment(o) && !isFinanceScheme(o) && !o.manualOrder && (!o.moneyReceipts||!o.moneyReceipts[0]||!String(o.moneyReceipts[0].no||'').trim())) add('payment','Money Receipt No is required');
     if(financeSchemeOf(o.paymentMode)==='Bajaj Finance' && !String(o.bajajEmi||'').trim()) add('payment','Select the Bajaj Finance EMI scheme');
@@ -13168,7 +13170,7 @@ function HistoryScreen({ctx}) {
     // mandatory before it can move into delivery — enforce them the moment the
     // order is scheduled (any status other than Pending).
     if(!/^pending$/i.test(val) && !/^cancel/i.test(val)){
-      const miss=b2bDeliveryMissing(o);
+      const miss=b2bDeliveryMissing(o,val);
       if(miss.length){ ctx.showToast('Fill the challan details first — '+miss.join(', ')+' required before "'+val+'"','bad'); return; }
     }
     // Partial Delivery needs the item picker to record which items were delivered.
