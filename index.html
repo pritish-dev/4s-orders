@@ -4126,6 +4126,19 @@ function App() {
     return false;
   }
 
+  // Freeze closed league weeks / months (manager/admin): their scorecards are
+  // stored once and never change afterwards.
+  async function doSaveLeagueSnapshots(weeks, months) {
+    try {
+      const res = await apiPost({ action:'saveLeagueSnapshots', by:user?.username||user?.name||'', weeks:weeks||{}, months:months||{} });
+      if (res && res.ok) {
+        if (res.added && res.added.length) await loadLeague({silent:true});
+        return true;
+      }
+    } catch(e) {}
+    return false;
+  }
+
   // Store the weekly order-discipline deductions (overdue delivery, Pending WON
   // > 24 h, MIS-committed but not delivered / not fully paid) for finished weeks
   // (manager/admin). The server keeps the first result for a week.
@@ -4726,7 +4739,7 @@ function App() {
     svcRequests, loadServiceRequests, doCreateServiceRequest, doUpdateServiceRequest,
     mis, misSyncedAt, misUpdateUrl, misLoading, misDiag, loadMis, notifications, unreadCount, markNotifsSeen,
     league, leagueLoading, loadLeague, doSaveLeagueScore, doSaveLeagueConfig,
-    monthTargets, loadMonthlyTargets, doSettleTargetWeeks, doSettleDisciplineWeeks,
+    monthTargets, loadMonthlyTargets, doSettleTargetWeeks, doSettleDisciplineWeeks, doSaveLeagueSnapshots,
     leads, leadsLoading, loadLeads, doAddLead, doEditLead, doDeleteLead,
     gmbPhones, ldmPhones, contactTagsLoading, loadContactTags,
     offersSent, loadOffersSent, doMarkOfferSent, doResetOffersSent,
@@ -5003,6 +5016,14 @@ function leagueBillEligible(bill, so){
 // backend that sends no invoice lines, the unfiltered invoice totals are used.
 function leagueBillOf(tr, bill, fromDay, toDay, dim){
   if(!tr) return 0;
+  // Credit ledger (see leagueBillLedger): bills are counted in the league week
+  // they were CREDITED to, so a closed week's bill sales never change.
+  const lk = bill && bill.ledger && bill.ledger.rows[String(tr.key||tr.name||'')];
+  if(lk){
+    let s = 0;
+    Object.keys(lk).forEach(ws=>{ const d=Number(ws.slice(8,10)); if(d>=fromDay && d<=toDay) s += lk[ws].amt; });
+    return Math.round(s);
+  }
   const whole = fromDay<=1 && toDay>=dim;
   if(bill && Array.isArray(tr.lines)){
     let s = 0;
@@ -5017,6 +5038,159 @@ function leagueBillOf(tr, bill, fromDay, toDay, dim){
   let s = 0; const wk = tr.weekly||{};
   Object.keys(wk).forEach(k=>{ const ws=(Number(k)-1)*7+1; if(ws>=fromDay && ws<=toDay) s += Number(wk[k])||0; });
   return s;
+}
+// ── Frozen league weeks / months ──────────────────────────────────────────
+// Once a league week is CLOSED its scorecard is stored in the backend
+// (league.weekSnaps[weekStart]) and shown from there for good — orders closed,
+// cancelled or edited afterwards never change a closed week's score or winner.
+// Once every week of a month is frozen the month summary is frozen as well
+// (league.monthSnaps[monthKey]: Blue Cap closures, target, achieved).
+// Only an admin's explicit minus-point revision / minus-points switch still
+// applies on top of a frozen week.
+function leagueWeekSnap(league, ws){ return (((league&&league.weekSnaps)||{})[ws]) || null; }
+function leagueMonthSnap(league, mk){ return (((league&&league.monthSnaps)||{})[mk]) || null; }
+function _leagueWeekStartOf(iso){ const d=Number(String(iso).slice(8,10))||1; return String(iso).slice(0,8)+_pad2(Math.floor((d-1)/7)*7+1); }
+function _leagueMonthEndISO(mk){ const y=Number(mk.slice(0,4)), m=Number(mk.slice(5,7))-1; return mk+'-'+_pad2(_daysInMonth(y,m)); }
+function _leagueNextWeekStart(ws){
+  const we = leagueWeekDays(ws)+Number(ws.slice(8,10))-1;          // last day of the week
+  const mk = ws.slice(0,7), dim = Number(_leagueMonthEndISO(mk).slice(8,10));
+  if(we < dim) return mk+'-'+_pad2(we+1);
+  const y=Number(mk.slice(0,4)), m=Number(mk.slice(5,7));            // 1-based month
+  return (m===12 ? (y+1)+'-01' : y+'-'+_pad2(m+1))+'-01';
+}
+// Month keys from the first league-target month up to `toMk` (inclusive).
+function _leagueMonthKeysTo(toMk){
+  const out=[]; let mk=TARGET_WEEKS_FROM.slice(0,7);
+  for(let i=0; i<120 && mk<=toMk; i++){ out.push(mk); const y=Number(mk.slice(0,4)), m=Number(mk.slice(5,7)); mk = m===12 ? (y+1)+'-01' : y+'-'+_pad2(m+1); }
+  return out;
+}
+// When an order was closed (Installation Done): the Happy Code date, stamped the
+// day it is marked installed. '' when unknown.
+function leagueOrderClosedISO(o){
+  if(!o || !isOrderCompleted(o)) return '';
+  const hd = String(o.happyCodeDate||'');
+  return /^\d{4}-\d{2}-\d{2}/.test(hd) ? hd.slice(0,10) : '';
+}
+// ── Bill-sales credit ledger ──
+// Every eligible invoice line is CREDITED to one league week:
+//   • credit date = the invoice date, or the day its order was closed if later
+//     (an order invoiced in November but closed in December is credited in December);
+//   • if the week holding that date is already frozen (closed and stored) and
+//     didn't count the bill, it goes to the next week that is not frozen — the
+//     live week. Once a whole month is closed, a late bill can only land in the
+//     ongoing month, never in the closed one.
+// A frozen week lists the bills it counted (weekSnaps[ws].billKeys), so a bill is
+// never counted twice and never moves out of a closed week.
+// Returns { rows: { rowKey: { weekStart: { amt, keys:[] } } }, ok } for the
+// month `mo`, or null when the invoice lines needed are not available.
+function leagueBillLedger(league, monthTargets, mo, teams, soIdx, godown){
+  const cur = (((monthTargets||{})[mo.monthKey]||{}).data);
+  if(!cur || !Array.isArray(cur.people)) return null;
+  const snaps = (league&&league.weekSnaps)||{};
+  const frozen = new Set();
+  Object.keys(snaps).forEach(ws=>{ const bk=(snaps[ws]&&snaps[ws].billKeys)||{}; Object.keys(bk).forEach(n=>(bk[n]||[]).forEach(k=>frozen.add(k))); });
+  const elig = { soIdx, godown };
+  const rows = {}; let ok = true;
+  const mks = _leagueMonthKeysTo(mo.monthKey);
+  teams.forEach(t=>t.players.forEach(pl=>{
+    const crow = targetRowFor(cur.people, pl); if(!crow) return;
+    const rk = String(crow.key||crow.name||''); if(!rk || rows[rk]) return;
+    const acc = {};
+    let lined = true;
+    mks.forEach(mk=>{
+      const d = (((monthTargets||{})[mk]||{}).data);
+      if(!d){ ok = false; return; }
+      const tr = targetRowFor(d.people, pl); if(!tr) return;
+      if(!Array.isArray(tr.lines)){ lined = false; return; }
+      const occ = {};
+      tr.lines.forEach(l=>{
+        const so = String(l&&l[0]!=null?l[0]:'').trim().toUpperCase(), day = Number(l&&l[1])||0, amt = Number(l&&l[2])||0;
+        const base = mk+'|'+so+'|'+day; const n = occ[base]||0; occ[base] = n+1;
+        const key = base+(n?'#'+n:'');
+        if(frozen.has(key) || !leagueBillEligible(elig, so)) return;
+        const inv = day ? mk+'-'+_pad2(day) : _leagueMonthEndISO(mk);
+        const cl  = leagueOrderClosedISO(soIdx && soIdx.get(so));
+        let ws = _leagueWeekStartOf(cl && cl>inv ? cl : inv);
+        for(let g=0; g<300 && snaps[ws]; g++) ws = _leagueNextWeekStart(ws);   // its week is frozen → next live week
+        if(ws.slice(0,7)!==mo.monthKey) return;                              // credited to another month
+        const e = acc[ws] || (acc[ws] = { amt:0, keys:[] });
+        e.amt += amt; e.keys.push(key);
+      });
+    });
+    // Frozen weeks of this month keep exactly the bill sales they were frozen with.
+    mo.weeks.forEach(w=>{
+      const sn = snaps[w.startISO]; if(!sn) return;
+      let sp = null; (sn.teams||[]).forEach(t=>(t.players||[]).forEach(x=>{ if(x.name===pl.name) sp=x; }));
+      if(sp) acc[w.startISO] = { amt:Number(sp.auto&&sp.auto.bill)||0, keys:[], frozen:true };
+    });
+    if(lined) rows[rk] = acc;
+  }));
+  return { rows, ok };
+}
+// Bill keys a player was credited with in league week `ws` (stored with the snapshot).
+function leagueBillKeysOf(bill, tr, ws){
+  const lk = bill && bill.ledger && tr && bill.ledger.rows[String(tr.key||tr.name||'')];
+  return (lk && lk[ws] && lk[ws].keys) ? lk[ws].keys.slice() : [];
+}
+// Compact, storable copy of one closed week's standings (computeWeek output).
+function leagueSnapOfWeek(std, win, bill){
+  const r1 = v => Math.round((Number(v)||0)*100)/100;
+  const pick = (o, ks) => { const out={}; ks.forEach(k=>{ out[k]=r1(o&&o[k]); }); return out; };
+  const billKeys = {};
+  const teams = std.teams.map(t=>({
+    id:t.id,
+    salesPct:t.salesPct, teamBasic:r1(t.teamBasic), teamBill:r1(t.teamBill), billReady:!!t.billReady, teamOrders:t.teamOrders,
+    weeklyTeamTarget:r1(t.weeklyTeamTarget), teamTargetAch:r1(t.teamTargetAch), monthTeamTarget:r1(t.monthTeamTarget), targetMonthly:!!t.targetMonthly,
+    players: t.players.map(p=>{
+      const trow = bill && bill.people ? targetRowFor(bill.people, p) : null;
+      const keys = leagueBillKeysOf(bill, trow, win.startISO);
+      if(keys.length) billKeys[p.name] = keys;
+      const tg = p.auto.tgt;
+      return { name:p.name, captain:!!p.captain,
+        auto: { ...pick(p.auto, ['orderCount','basic','happyCalls','leadConv','leadDone','completed','bill','billTarget']),
+                billPct: p.auto.billPct==null ? null : p.auto.billPct,
+                tgt: tg ? { monthly:!!tg.monthly, target:r1(tg.target), achieved:r1(tg.achieved), met:!!tg.met, unverified:!!tg.unverified } : null },
+        man: pick(p.man, Object.keys(p.man||{})),
+        base: r1(p.pts - (Number(p.targetWeekPts)||0) - (Number(p.disc&&p.disc.pts)||0)),
+        tgtRaw: r1(p.tgtRaw), discRaw: { overdue:r1(p.discRaw&&p.discRaw.overdue), pendingWon:r1(p.discRaw&&p.discRaw.pendingWon), misOpen:r1(p.discRaw&&p.discRaw.misOpen), pts:r1(p.discRaw&&p.discRaw.pts) } };
+    }),
+  }));
+  return { v:1, start:win.startISO, end:win.endISO, teams, billKeys };
+}
+// Rebuild a closed week's standings from its snapshot. The admin's minus-point
+// revisions and minus-points switch for that week are applied on top.
+function leagueWeekFromSnap(snap, league, teams, win){
+  const PTS = leaguePts(league), ws = win.startISO;
+  const built = teams.map(base=>{
+    const st = (snap.teams||[]).find(t=>t.id===base.id) || { players:[] };
+    const players = (st.players||[]).map(sp=>{
+      const rp = (base.players||[]).find(p=>p.name===sp.name) || { name:sp.name, match:String(sp.name||'').toLowerCase(), captain:!!sp.captain };
+      const rvT = leagueRevTarget(league, ws, sp.name);
+      const tgtPts = leagueWeekPts(league, ws, rvT!==undefined ? rvT : sp.tgtRaw);
+      const rvD = leagueRevDisc(league, ws, sp.name);
+      const dr  = rvD || sp.discRaw || {};
+      const disc = { overdue:Number(dr.overdue)||0, pendingWon:Number(dr.pendingWon)||0, misOpen:Number(dr.misOpen)||0,
+                     pts: leagueWeekPts(league, ws, rvD ? disciplinePts(rvD, PTS) : (Number(dr.pts)||0)) };
+      const pts = (Number(sp.base)||0) + tgtPts + disc.pts;
+      return { ...rp, auto:{ ...(sp.auto||{}) }, man:{ ...(sp.man||{}) }, pts, targetWeekPts:tgtPts, tgtRaw:sp.tgtRaw, discRaw:sp.discRaw, disc };
+    });
+    const playerPts = players.reduce((s,p)=>s+p.pts,0);
+    const salesPct = Number(st.salesPct)||0;
+    return { ...base, players, teamBasic:st.teamBasic||0, teamBill:st.teamBill||0, billReady:!!st.billReady, teamOrders:st.teamOrders||0,
+      salesPct, playerPts, weeklyTeamTarget:st.weeklyTeamTarget||0, teamTargetAch:st.teamTargetAch||0, monthTeamTarget:st.monthTeamTarget||0,
+      targetMonthly:!!st.targetMonthly, total: playerPts + salesPct, frozen:true };
+  });
+  return _leagueStdFinish(built, true);
+}
+// Caps + leader for a set of built teams.
+function _leagueStdFinish(built, frozen){
+  const everyPlayer = [];
+  built.forEach(t=>t.players.forEach(p=>everyPlayer.push({ ...p, team:t })));
+  const orangeCap = everyPlayer.slice().sort((a,b)=>(b.auto.bill-a.auto.bill)||((b.auto.billPct||0)-(a.auto.billPct||0)))[0];
+  const blueCap = everyPlayer.slice().sort((a,b)=>(b.auto.completed-a.auto.completed)||(b.auto.bill-a.auto.bill))[0];
+  const leader = !built[1] || built[0].total===built[1].total ? null : (built[0].total>built[1].total?built[0]:built[1]);
+  return { teams:built, weeklyTeamTarget: built[0] ? built[0].weeklyTeamTarget : 0,
+    orangeCap:(orangeCap&&orangeCap.auto.bill>0)?orangeCap:null, blueCap:(blueCap&&blueCap.auto.completed>0)?blueCap:null, leader, frozen:!!frozen };
 }
 // ── Marriage booking ──
 // An order flagged "Marriage booking" on the order form is never charged the
@@ -5309,6 +5483,10 @@ function leagueManualSum(scores, playerName, startISO, endISO){
 // a {startISO,endISO,year,month,days} window.
 function computeWeek(orders, league, teams, win, leadMap, bill){
   leadMap = leadMap || {};
+  // A closed league week that has been frozen is shown from its snapshot — its
+  // score never changes afterwards, whatever happens to the orders.
+  const snap = win.idx ? leagueWeekSnap(league, win.startISO) : null;
+  if (snap) return leagueWeekFromSnap(snap, league, teams, win);
   const PTS = leaguePts(league);                                  // effective (admin-adjustable) point weights
   const monthlyTarget = Number(league&&league.monthlyTarget)||0;
   const weeklyTarget  = Number(league&&league.weeklyTarget)||0;   // whole-showroom weekly target (admin-set)
@@ -5322,13 +5500,20 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
   // Week 5 is always re-checked against the current Monthly Target data: +P only
   // when the player's bill sales for the entire month reach 100% of the monthly
   // target (a stored week-5 result from an older rule never awards points on its own).
-  const targetWeekPts = (name, trow) => weekKeys(tWeeks).reduce((acc,k)=>{
-    const rv = leagueRevTarget(league, k, name);
-    let v = rv!==undefined ? rv : Math.max(0, Number((((tWeeks[k]||{}).players||{})[name]||{}).pts)||0);   // no minus for a missed target
-    if(rv===undefined && leagueWeekIdx({startISO:k})>=5 && bill && bill.people){
+  // The settled / re-checked figure of week k before any admin revision or
+  // minus-points switch (stored with a frozen week's snapshot).
+  const targetRaw = (k, name, trow) => {
+    let v = Math.max(0, Number((((tWeeks[k]||{}).players||{})[name]||{}).pts)||0);   // no minus for a missed target
+    if(leagueWeekIdx({startISO:k})>=5 && bill && bill.people){
       const st = leagueTargetStatus(trow, bill, { startISO:k, endISO:k.slice(0,8)+_pad2(dimW) }, dimW, bill.dated);
       v = (st && st.met) ? Math.abs(Number(PTS.targetWeek)||0) : 0;
     }
+    return v;
+  };
+  const targetRawSum = (name, trow) => weekKeys(tWeeks).filter(k=>tWeeks[k]).reduce((acc,k)=>acc+targetRaw(k, name, trow), 0);
+  const targetWeekPts = (name, trow) => weekKeys(tWeeks).reduce((acc,k)=>{
+    const rv = leagueRevTarget(league, k, name);
+    const v = rv!==undefined ? rv : targetRaw(k, name, trow);
     return acc+leagueWeekPts(league, k, v);
   }, 0);
   const dimW = _daysInMonth(win.year, win.month);
@@ -5339,6 +5524,11 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
     const r  = rv || ((dWeeks[k]||{}).players||{})[name]; if(!r) return acc;
     const p  = rv ? disciplinePts(rv, PTS) : r.pts;
     DISCIPLINE_RULES.forEach(x=>acc[x.key]+=Number(r[x.key])||0); acc.pts+=leagueWeekPts(league, k, p); return acc;
+  }, { overdue:0, pendingWon:0, misOpen:0, pts:0 });
+  // Settled deductions before any admin revision / minus-points switch.
+  const discRawOf = name => Object.keys(dWeeks).filter(k=>k>=win.startISO && k<=win.endISO).reduce((acc,k)=>{
+    const r = ((dWeeks[k]||{}).players||{})[name]; if(!r) return acc;
+    DISCIPLINE_RULES.forEach(x=>acc[x.key]+=Number(r[x.key])||0); acc.pts+=Number(r.pts)||0; return acc;
   }, { overdue:0, pendingWon:0, misOpen:0, pts:0 });
   // Each team's target for this window. An admin-set weekly target (which
   // fluctuates with the previous week's performance) wins; otherwise fall back
@@ -5375,7 +5565,7 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
         + man.targetAdj                             // admin's target bonus / penalty (signed, 1 pt each)
         + targetWeekPts(pl.name, trow)              // automatic weekly sales-target points (settled; week 5 re-checked)
         + disc.pts;                                 // automatic weekly order-discipline deductions (settled)
-      return { ...pl, auto, man, pts, targetWeekPts: targetWeekPts(pl.name, trow), disc };
+      return { ...pl, auto, man, pts, targetWeekPts: targetWeekPts(pl.name, trow), tgtRaw: targetRawSum(pl.name, trow), discRaw: discRawOf(pl.name), disc };
     });
     const teamBasic  = players.reduce((s,p)=>s+p.auto.basic,0);
     const teamBill   = players.reduce((s,p)=>s+p.auto.bill,0);   // eligible bill sales (Monthly Target section)
@@ -5397,15 +5587,51 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
     const total      = playerPts + salesPct;                 // sales-value % is a team-level score
     return { ...team, players, teamBasic, teamBill, billReady, teamOrders, salesPct, playerPts, weeklyTeamTarget:teamTarget, teamTargetAch:teamAch, monthTeamTarget, targetMonthly, total };
   });
-  // Individual awards over this window (used for the monthly caps).
-  const everyPlayer = [];
-  built.forEach(t=>t.players.forEach(p=>everyPlayer.push({ ...p, team:t })));
-  // Orange Cap — highest bill sales value (eligible bill sales from the Monthly Target section).
-  const orangeCap = everyPlayer.slice().sort((a,b)=>(b.auto.bill-a.auto.bill)||((b.auto.billPct||0)-(a.auto.billPct||0)))[0];
+  // Individual awards over this window (used for the monthly caps):
+  // Orange Cap — highest bill sales value (eligible bill sales from the Monthly Target section);
   // Blue Cap — most completed orders (Installation Done; 4S orders once Delivered).
-  const blueCap = everyPlayer.slice().sort((a,b)=>(b.auto.completed-a.auto.completed)||(b.auto.bill-a.auto.bill))[0];
-  const leader = built[0].total===built[1].total ? null : (built[0].total>built[1].total?built[0]:built[1]);
-  return { teams:built, weeklyTeamTarget, orangeCap:(orangeCap&&orangeCap.auto.bill>0)?orangeCap:null, blueCap:(blueCap&&blueCap.auto.completed>0)?blueCap:null, leader };
+  const res = _leagueStdFinish(built, false);
+  res.weeklyTeamTarget = weeklyTeamTarget;
+  return res;
+}
+// The whole-month standings, built from the weekly battles so a frozen week
+// counts exactly as it was frozen: per player, every figure is the sum of the
+// month's weeks (frozen ones from their snapshot, open ones live). Blue Cap
+// closures are counted over the month (orders booked this month that are now
+// closed) — and frozen with the month once the month is closed.
+function _leagueMonthAgg(cap, weekResults, msnap){
+  const NUM_AUTO = ['orderCount','basic','happyCalls','leadConv','leadDone','bill'];
+  const find = (r, name) => { for(const t of r.std.teams){ const p=t.players.find(x=>x.name===name); if(p) return p; } return null; };
+  const built = cap.teams.map(team=>{
+    const players = team.players.map(p0=>{
+      const auto = { ...p0.auto }, man = {}, disc = { overdue:0, pendingWon:0, misOpen:0, pts:0 };
+      NUM_AUTO.forEach(k=>auto[k]=0);
+      Object.keys(p0.man||{}).forEach(k=>man[k]=0);
+      let pts = 0, twp = 0;
+      weekResults.forEach(r=>{
+        const p = find(r, p0.name); if(!p) return;
+        NUM_AUTO.forEach(k=>auto[k]+=Number(p.auto&&p.auto[k])||0);
+        Object.keys(man).forEach(k=>man[k]+=Number(p.man&&p.man[k])||0);
+        DISCIPLINE_RULES.forEach(x=>disc[x.key]+=Number(p.disc&&p.disc[x.key])||0);
+        disc.pts += Number(p.disc&&p.disc.pts)||0;
+        pts += Number(p.pts)||0; twp += Number(p.targetWeekPts)||0;
+      });
+      const mp = msnap && msnap.players && msnap.players[p0.name];
+      if(mp){ auto.completed = Number(mp.completed)||0; if(mp.billTarget!=null) auto.billTarget = Number(mp.billTarget)||0; }
+      auto.bill = Math.round(auto.bill);
+      auto.billPct = auto.billTarget>0 ? Math.round(auto.bill/auto.billTarget*1000)/10 : null;
+      return { ...p0, auto, man, disc, pts, targetWeekPts:twp };
+    });
+    const playerPts  = players.reduce((s,p)=>s+p.pts,0);
+    const teamBill   = players.reduce((s,p)=>s+p.auto.bill,0);
+    const teamBasic  = players.reduce((s,p)=>s+p.auto.basic,0);
+    const teamOrders = players.reduce((s,p)=>s+p.auto.orderCount,0);
+    let teamTarget = team.weeklyTeamTarget, teamAch = team.teamTargetAch;
+    if(team.monthTeamTarget>0){ teamTarget = Math.round(team.monthTeamTarget); teamAch = teamBill; }
+    const salesPct = teamTarget>0 ? Math.round(teamAch/teamTarget*100) : 0;
+    return { ...team, players, teamBill, teamBasic, teamOrders, playerPts, salesPct, weeklyTeamTarget:teamTarget, teamTargetAch:teamAch, total: playerPts+salesPct };
+  });
+  return _leagueStdFinish(built, !!msnap);
 }
 // The whole monthly season. Runs every weekly battle inside the month, tallies
 // how many weeks each team won, and crowns the month's champion (most weeks
@@ -5429,11 +5655,15 @@ function computeMonth(orders, league, mo, leadMap, bill){
   const monthOver    = mo.endISO < today;
   const champion = wins[0].weeks===wins[1].weeks ? null
     : (wins[0].weeks>wins[1].weeks ? wins[0].team : wins[1].team);
-  // Season caps — computed across the full month window (1st → last day).
-  const capStd = computeWeek(orders, league, teams,
+  // Season caps — computed across the full month window (1st → last day), as the
+  // sum of the weekly battles (frozen weeks as frozen); frozen with the month.
+  const capLive = computeWeek(orders, league, teams,
     { year:mo.year, month:mo.month, startISO:mo.startISO, endISO:mo.endISO, days:mo.dim }, leadMap, bill);
+  const msnap = leagueMonthSnap(league, mo.monthKey);
+  const capStd = _leagueMonthAgg(capLive, weekResults, msnap);
+  const frozenWeeks = weekResults.filter(r=>r.std.frozen).length;
   return { teams, weekResults, wins, decidedWeeks, monthOver, champion,
-    orangeCap: capStd.orangeCap, blueCap: capStd.blueCap, monthStd: capStd };
+    orangeCap: capStd.orangeCap, blueCap: capStd.blueCap, monthStd: capStd, monthSnap: msnap, frozenWeeks };
 }
 
 // ── SALESMAN OF THE MONTH — points-based calculation (admin only) ──────────────
@@ -5773,9 +6003,18 @@ function LeagueScreen({ctx}) {
   // the admin's godown switch is on.
   const soIdx      = React.useMemo(()=>leagueSoIndex(orders),[orders]);
   const billGodown = !!(league&&league.billGodown);
-  const mkBill = d => d ? { soIdx, godown:billGodown, people:d.people||[], dated:!!d.invoiceDated } : null;
+  // `m` (a leagueMonth) + `tm` (its teams) add the bill-credit ledger, so bills are
+  // counted in the week they are credited to and closed weeks never change.
+  const mkBill = (d, m, tm) => d ? { soIdx, godown:billGodown, people:d.people||[], dated:!!d.invoiceDated,
+    ledger: m ? leagueBillLedger(league, monthTargets, m, tm||leagueTeamsFor(league, m.monthKey), soIdx, billGodown) : null } : null;
   const moTgt  = (monthTargets||{})[mo.monthKey] || {};
-  const moBill = mkBill(moTgt.data);
+  const moBill = React.useMemo(()=>mkBill(moTgt.data, mo), [moTgt.data, mo.monthKey, soIdx, billGodown, league, monthTargets]);
+  // Bills of orders closed late are carried forward from earlier months → keep
+  // every month since the league targets began loaded.
+  useEffect(()=>{
+    if(!loadMonthlyTargets) return;
+    _leagueMonthKeysTo(mo.monthKey).forEach(mk=>{ if(mk!==mo.monthKey && !((monthTargets||{})[mk]||{}).data) loadMonthlyTargets(mk,{silent:true}); });
+  },[mo.monthKey]);
   const mstd  = computeMonth(orders, league, mo, leadMap, moBill); // weekly battles + weeks-won + season caps
   const teams = mstd.teams;                       // the resolved roster for this month
   const today = _todayISO();
@@ -5804,7 +6043,7 @@ function LeagueScreen({ctx}) {
     if(!window.confirm('Reopen Week '+selWeek.idx+' ('+selWeek.range+')?\n\nIt goes live again until midnight. The weekly target points and order deductions applied when it was closed are removed and applied again when you close it or at midnight.')) return;
     setCloseBusy(true);
     const ok = await doSaveLeagueConfig({ closeWeek:{ week:selWeek.startISO, open:true } });
-    if(ok!==false){ settleTried.current[selWeek.startISO]=0; discTried.current[selWeek.startISO]=0; }
+    if(ok!==false){ settleTried.current[selWeek.startISO]=0; discTried.current[selWeek.startISO]=0; snapTried.current[selWeek.startISO]=0; snapTried.current[mo.monthKey]=0; }
     setCloseBusy(false);
   }
   const [a,b]   = wstd.teams;
@@ -5843,7 +6082,8 @@ function LeagueScreen({ctx}) {
       pending[mk].weeks.forEach(w=>{
         if(settleTried.current[w.startISO]) return;
         const players={};
-        teamsM.forEach(t=>t.players.forEach(pl=>{ const r=weeklyTargetResult(d, pl, w, pending[mk].m.dim, PTS.targetWeek, mkBill(d)); if(r) players[pl.name]=r; }));
+        const billM=mkBill(d, pending[mk].m, teamsM);
+        teamsM.forEach(t=>t.players.forEach(pl=>{ const r=weeklyTargetResult(d, pl, w, pending[mk].m.dim, PTS.targetWeek, billM); if(r) players[pl.name]=r; }));
         out[w.startISO]={ src: (d.invoiceDated?'invoice-week':'invoice-mtd')+'-bill'+(billGodown?'-godown':''), players };
       });
     });
@@ -5858,7 +6098,7 @@ function LeagueScreen({ctx}) {
     const d=(((monthTargets||{})[mo.monthKey]||{}).data);
     return teams.reduce((acc,t)=>acc.concat(t.players.map(pl=>{
       const st = selSettled ? ((selSettled.players||{})[pl.name]||null) : null;
-      const live = d ? weeklyTargetResult(d, pl, selWeek, mo.dim, PTS.targetWeek, mkBill(d)) : null;
+      const live = d ? weeklyTargetResult(d, pl, selWeek, mo.dim, PTS.targetWeek, moBill) : null;
       const rev  = leagueRevTarget(league, selWeek.startISO, pl.name);
       return { name:pl.name, team:t, settled:st, live, rev };
     })),[]);
@@ -5890,6 +6130,53 @@ function LeagueScreen({ctx}) {
     keys.forEach(k=>discTried.current[k]=1);
     ctx.doSettleDisciplineWeeks(out);
   },[canEdit, league&&league.disciplineWeeks, league&&league.closedWeeks, freshOps, orders, mis]);
+  // ── Freeze closed weeks (and closed months) — once, for good ──
+  // When a manager/admin opens the league, every closed week (from Nov 2026) whose
+  // target points and order deductions are settled but that is not yet frozen is
+  // worked out from FRESH orders + invoice data and stored. From then on it is
+  // shown from that snapshot: orders closed / updated later never change it.
+  // When every week of a finished month is frozen, the month itself is frozen.
+  const snapTried = React.useRef({});
+  useEffect(()=>{
+    if(!canEdit || !league || !freshOps || !ctx.doSaveLeagueSnapshots) return;
+    const tw=league.targetWeeks||{}, dw=league.disciplineWeeks||{}, ws0=league.weekSnaps||{}, ms0=league.monthSnaps||{};
+    const todayISO=_todayISO(), outW={}, outM={};
+    const months=[];
+    for(let off=0; off>-36; off--){ const m=leagueMonth(off); if(m.endISO<TARGET_WEEKS_FROM) break; months.unshift(m); }
+    for(const m of months){
+      const mks=_leagueMonthKeysTo(m.monthKey);
+      if(mks.some(k=>!freshTargets[k])){
+        mks.forEach(k=>{ if(!freshTargets[k] && !snapTried.current['load'+k]){ snapTried.current['load'+k]=1; loadMonthlyTargets(k,{silent:true}).then(r=>{ if(r) setFreshTargets(f=>({...f,[k]:1})); }); } });
+        break;                                   // weeks are frozen in order — wait for the data
+      }
+      const d=((monthTargets||{})[m.monthKey]||{}).data;
+      if(!d || d.targetError || d.invoiceError) break;
+      const teamsM=leagueTeamsFor(league, m.monthKey);
+      const billM=mkBill(d, m, teamsM);
+      if(!billM.ledger || !billM.ledger.ok) break;
+      const pendingW=m.weeks.filter(w=>w.startISO>=TARGET_WEEKS_FROM && !ws0[w.startISO] && leagueWeekClosed(league, w, todayISO));
+      if(pendingW.some(w=>!tw[w.startISO] || !dw[w.startISO])) break;   // settle target points + deductions first
+      pendingW.forEach(w=>{
+        if(snapTried.current[w.startISO]) return;
+        const std=computeWeek(orders, league, teamsM, w, leadMap, billM);
+        outW[w.startISO]=leagueSnapOfWeek(std, w, billM);
+      });
+      // Month: all weeks frozen (stored, or in this batch) and its last day has come.
+      if(!ms0[m.monthKey] && !snapTried.current[m.monthKey] && m.endISO<=todayISO && m.weeks.every(w=>ws0[w.startISO]||outW[w.startISO])){
+        if(m.weeks.every(w=>ws0[w.startISO])){
+          const cap=computeWeek(orders, league, teamsM, { year:m.year, month:m.month, startISO:m.startISO, endISO:m.endISO, days:m.dim }, leadMap, billM);
+          const players={}; cap.teams.forEach(t=>t.players.forEach(p=>{ players[p.name]={ completed:p.auto.completed||0, billTarget:p.auto.billTarget||0 }; }));
+          let target=0; const seen={};
+          cap.teams.forEach(t=>t.players.forEach(p=>{ const tr=targetRowFor(d.people, p); if(!tr || seen[tr.key||tr.name]) return; seen[tr.key||tr.name]=1; if(tr.target>0) target+=tr.target; }));
+          outM[m.monthKey]={ v:1, players, target, achieved: monthBillTotal(d) };
+        }
+      }
+      if(pendingW.length) break;                 // freeze later months after these are stored
+    }
+    const wk=Object.keys(outW), mk=Object.keys(outM); if(!wk.length && !mk.length) return;
+    wk.concat(mk).forEach(k=>snapTried.current[k]=1);
+    ctx.doSaveLeagueSnapshots(outW, outM);
+  },[canEdit, league, freshOps, freshTargets, monthTargets, orders, soIdx, billGodown]);
   // The selected week's deductions: the stored ones once settled, otherwise a
   // live preview (as of today, or the week's last day if that has passed).
   const discSettled = ((league&&league.disciplineWeeks)||{})[selWeek.startISO] || null;
@@ -5999,7 +6286,10 @@ function LeagueScreen({ctx}) {
     ps.forEach(p=>{ const tr = d ? targetRowFor(d.people, p) : null; if(!tr || seen[tr.key||tr.name]) return;
       seen[tr.key||tr.name]=1;
       if(tr.target>0) target += tr.target; });
-    const achieved = monthBillTotal(d);       // exactly the Monthly Target screen's TOTAL
+    let achieved = monthBillTotal(d);         // exactly the Monthly Target screen's TOTAL
+    // A frozen month keeps the target / achieved it was closed with.
+    const msn = mstd.monthSnap;
+    if(msn){ if(msn.target!=null) target = Number(msn.target)||0; if(msn.achieved!=null) achieved = Number(msn.achieved)||0; }
     const manNeg = p => (Number(p.man.followupMissed)||0)+(Number(p.man.timingPenalty)||0)+(Number(p.man.dressCode)||0);
     const ordNeg = p => DISCIPLINE_RULES.reduce((s2,x)=>s2+(Number(p.disc[x.key])||0),0);
     const negPts = p => Math.abs((Number(p.man.followupMissed)||0)*PTS.followupMissed + (Number(p.man.timingPenalty)||0)*PTS.timingPenalty + (Number(p.man.dressCode)||0)*PTS.dressCode) + Math.abs(Number(p.disc.pts)||0);
@@ -6114,6 +6404,8 @@ function LeagueScreen({ctx}) {
   },[editDate,league&&league.scores,mo.monthKey]);
   const [savingPlayer,setSavingPlayer]=useState('');
   async function savePlayerRow(team,pl){
+    // A frozen (closed) week's score never changes — no manual entries for its dates.
+    if(leagueWeekSnap(league, _leagueWeekStartOf(editDate))){ ctx.showToast&&ctx.showToast('That league week is closed — its score is frozen and can no longer be changed.','bad'); return; }
     setSavingPlayer(pl.name);
     const row=draftRows[pl.name]||{};
     const payload={ date:editDate, player:pl.name, team:team.name, notes:'' };
@@ -6337,7 +6629,7 @@ function LeagueScreen({ctx}) {
         <div style={{padding:'6px 16px 4px'}}>
           <div style={{display:'flex',alignItems:'baseline',justifyContent:'space-between',margin:'2px 2px 8px'}}>
             <div style={{fontSize:13,fontWeight:900,color:T.ink}}>Week {selWeek.idx} <span style={{fontSize:11,fontWeight:600,color:T.ink4}}>· {selWeek.range}</span></div>
-            <div style={{fontSize:10,fontWeight:800,letterSpacing:.5,color:decided?T.green:(selWeek.startISO<=today?'#e07b1a':T.ink4)}}>{decided?(weekClosedEarly?'CLOSED BY ADMIN':'RESULT LOCKED'):(selWeek.startISO<=today?'LIVE TILL MIDNIGHT':'UPCOMING')}</div>
+            <div style={{fontSize:10,fontWeight:800,letterSpacing:.5,color:decided?T.green:(selWeek.startISO<=today?'#e07b1a':T.ink4)}}>{decided?(wstd.frozen?'🔒 SCORE FROZEN':(weekClosedEarly?'CLOSED BY ADMIN':'RESULT LOCKED')):(selWeek.startISO<=today?'LIVE TILL MIDNIGHT':'UPCOMING')}</div>
           </div>
           {isAdmin&&weekClosedEarly&&(
             <div style={{display:'flex',alignItems:'center',gap:10,background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,padding:'8px 12px',marginBottom:8}}>
@@ -6484,7 +6776,7 @@ function LeagueScreen({ctx}) {
             <div style={{fontSize:10,fontWeight:800,color:T.ink4,letterSpacing:1.2,margin:'6px 2px'}}>WEEKLY SALES TARGET · WEEK {selWeek.idx}</div>
             <div style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,overflow:'hidden'}}>
               <div style={{fontSize:10,color:T.ink4,padding:'8px 12px',borderBottom:`1px solid ${T.line}`,lineHeight:1.5}}>
-                {selSettled?('✅ Settled '+String(selSettled.at||'').slice(0,10)+' — final.'):(decided?'⏳ Week closed — points are applied when a manager/admin opens the league.':selWeek.endISO===today?'⏳ Last day — live until midnight (or until the admin closes the week); points are applied then.':'Live — points are applied once, on '+selWeek.range.split(' – ')[1]+' (last day of the week).')} {selWeek.idx>=5?<>100% of the monthly target achieved (total bill sales for the entire month) → <b style={{color:T.ok}}>+{Math.abs(PTS.targetWeek)}</b></>:<>Weekly target (monthly ÷ 4) met in the week → <b style={{color:T.ok}}>+{Math.abs(PTS.targetWeek)}</b></>} · not met → <b>0</b> (no minus). Achieved = bill sales of orders that are Complete (Installation Done){billGodown?' or at the godown':''}.
+                {selSettled?('✅ Settled '+String(selSettled.at||'').slice(0,10)+' — final.'):(decided?'⏳ Week closed — points are applied when a manager/admin opens the league.':selWeek.endISO===today?'⏳ Last day — live until midnight (or until the admin closes the week); points are applied then.':'Live — points are applied once, on '+selWeek.range.split(' – ')[1]+' (last day of the week).')} {selWeek.idx>=5?<>100% of the monthly target achieved (total bill sales for the entire month) → <b style={{color:T.ok}}>+{Math.abs(PTS.targetWeek)}</b></>:<>Weekly target (monthly ÷ 4) met in the week → <b style={{color:T.ok}}>+{Math.abs(PTS.targetWeek)}</b></>} · not met → <b>0</b> (no minus). Achieved = bill sales of orders that are Complete (Installation Done){billGodown?' or at the godown':''}. A bill whose order is closed after its week (or month) has closed counts in the live week — a closed week's score never changes.
                 {weekRev.target&&<div style={{marginTop:3,color:T.ink3}}>✏️ Revised by admin{weekRev.targetBy?' ('+weekRev.targetBy+')':''}{weekRev.targetAt?' on '+String(weekRev.targetAt).slice(0,10):''}.</div>}
               </div>
               {canRevise&&revEdit!=='target'&&(
@@ -6711,6 +7003,8 @@ function LeagueScreen({ctx}) {
                 ['Monthly season','runs from the 1st to the last day of every month'],
                 ['Weekly battles','the month is split into weeks from the 1st; each week is a battle between the two teams'],
                 ['Winner of the month','the team that wins the most weekly battles takes the month'],
+                ['Closed weeks are final','once a week is closed its score is frozen — orders closed, updated or cancelled later never change it. Once every week of the month is closed, the month summary (winners, caps, target, achieved) is frozen too'],
+                ['Late-closed orders','a bill counts in the week its order is closed (or its invoice week, if later). If that week is already closed, the bill counts in the live week instead — e.g. an order booked in November and closed in December counts in December\'s live week; if December is already closed, it counts in the ongoing month'],
                 ['Each sales conversion',_ptsTxt(PTS.salesConv)+' (auto from orders, excl. B2B)'],
                 ['Each review',_ptsTxt(PTS.review)],
                 ['Bill sales %','team score = % of the weekly target achieved on BILL SALES (taxable value invoiced, from the Monthly Target section) — not on the order-booking amount. A bill counts only once its order is Complete (Installation Done); orders at "Delivery at Godown" are not counted unless the admin switches them on (100% → 100 pts)'],
