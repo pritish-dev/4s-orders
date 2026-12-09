@@ -31,7 +31,7 @@ var OPS_SHEET_ID    = '12RtOVqlOicoGlF2oLRBv3wB9eeludiz08AFKbhPcNqs';
 // CRM spreadsheet ("B2C FRANCHISE APP ORDER DETAILS 26-27") — one row per ordered item
 var CRM_SHEET_ID    = '1wFpK-WokcZB6k1vzG7B6JO5TdGHrUwdgvVm_-UQse54';
 var CRM_TAB_NAME    = 'B2C FRANCHISE APP ORDER DETAILS 26-27';
-var SCRIPT_VERSION  = 'v93';   // bump this whenever you redeploy
+var SCRIPT_VERSION  = 'v94';   // bump this whenever you redeploy
 // MIS_Daily tab (in the OPS sheet) — Godrej MIS committed-stock feed, imported by
 // the CRM dashboard (godrej-crm-streamlit) from the daily Godrej MIS e-mail.
 // Keyed by SO_NO (= the order's WON / Godrej SO number).
@@ -314,6 +314,7 @@ function doPost(e) {
       case 'saveLeagueConfig':result = handleLeagueSaveConfig(body);  break;
       case 'settleLeagueTargetWeeks': result = handleLeagueSettleTargetWeeks(body); break;
       case 'settleLeagueDisciplineWeeks': result = handleLeagueSettleDisciplineWeeks(body); break;
+      case 'saveLeagueSnapshots': result = handleLeagueSaveSnapshots(body); break;
       case 'saveOfferConfig': result = handleSaveOfferConfig(body);   break;
       case 'fetchSweetenerEmail': result = handleFetchSweetenerEmail(body); break;
       case 'addLead':         result = handleAddLead(body);           break;
@@ -5093,6 +5094,125 @@ function _leagueDate(v) {
   return String(v || '').trim();
 }
 
+// ─── League snapshots (frozen weeks / months) ────────────────────────────────
+// Once a league week is closed its full scorecard is stored here ONCE and never
+// changed: orders closed / updated afterwards no longer move a closed week's
+// score, and once every week of a month is frozen the month summary (caps,
+// target, achieved) is frozen too. One row per week / month:
+//   Key ('yyyy-mm-dd' week start | 'yyyy-mm' month) · Type ('week'|'month') · JSON · By · At
+var LEAGUE_SNAP_TAB_NAME = 'League_Snapshots';
+var LEAGUE_SNAP_HEADERS = ['Key', 'Type', 'JSON', 'By', 'At'];
+function _leagueSnapTab(create) {
+  var ss = SpreadsheetApp.openById(CRM_SHEET_ID);
+  var sh = ss.getSheetByName(LEAGUE_SNAP_TAB_NAME);
+  if (!sh && create) {
+    sh = ss.insertSheet(LEAGUE_SNAP_TAB_NAME);
+    sh.appendRow(LEAGUE_SNAP_HEADERS);
+    try { sh.setFrozenRows(1); } catch (e) {}
+  }
+  return sh;
+}
+function _leagueSnapKey(v) {
+  if (v instanceof Date) return _fmtDate(v, Session.getScriptTimeZone() || 'Asia/Kolkata', 'yyyy-MM-dd');
+  return String(v == null ? '' : v).trim();
+}
+// { weeks: { ws: snap }, months: { mk: snap }, rows: { 'week|ws': rowNo } }
+function _leagueSnapsAll() {
+  var out = { weeks: {}, months: {}, rows: {} };
+  var sh = _leagueSnapTab(false);
+  if (!sh || sh.getLastRow() < 2) return out;
+  var vals = sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues();
+  vals.forEach(function (r, i) {
+    var key = _leagueSnapKey(r[0]), type = String(r[1] || '').trim();
+    if (!key || (type !== 'week' && type !== 'month')) return;
+    var obj = null;
+    try { obj = JSON.parse(String(r[2] || '')); } catch (e) { obj = null; }
+    if (!obj) return;
+    obj.by = String(r[3] || ''); obj.at = _leagueSnapKey(r[4]);
+    if (type === 'week') out.weeks[key] = obj; else out.months[key] = obj;
+    out.rows[type + '|' + key] = i + 2;
+  });
+  return out;
+}
+function _leagueWeekEndOf(ws) {
+  var y = Number(ws.slice(0, 4)), m = Number(ws.slice(5, 7)) - 1, d = Number(ws.slice(8, 10));
+  var dim = new Date(y, m + 1, 0).getDate();
+  return ws.slice(0, 8) + ('0' + Math.min(d + 6, dim)).slice(-2);
+}
+// Is the league week starting `ws` frozen (snapshot stored)?
+function _leagueWeekFrozen(ws) {
+  try { return !!_leagueSnapsAll().weeks[ws]; } catch (e) { return false; }
+}
+// Remove the snapshots of a week (and its month) — used only when an admin
+// reopens a week they closed early, while it is still that week's last day.
+function _leagueDropSnaps(ws) {
+  var sh = _leagueSnapTab(false);
+  if (!sh) return;
+  var all = _leagueSnapsAll();
+  var rows = [];
+  if (all.rows['week|' + ws]) rows.push(all.rows['week|' + ws]);
+  if (all.rows['month|' + ws.slice(0, 7)]) rows.push(all.rows['month|' + ws.slice(0, 7)]);
+  rows.sort(function (a, b) { return b - a; }).forEach(function (r) { sh.deleteRow(r); });
+}
+// POST saveLeagueSnapshots { by, weeks: { ws: snap }, months: { mk: snap } } (manager/admin).
+// A week is stored only once it is closed (its last day passed, or closed early by
+// the admin); a month only once its last day has come and every week of it is
+// frozen. The first snapshot is kept for good — never overwritten.
+function handleLeagueSaveSnapshots(body) {
+  var by = String((body && body.by) || '').trim();
+  var role = _lookupRole(by);
+  if (role !== 'admin' && role !== 'manager') return { ok: false, error: 'Only a manager or admin can freeze league weeks.' };
+  var weeks = (body && body.weeks) || {}, months = (body && body.months) || {};
+  var tz = Session.getScriptTimeZone() || 'Asia/Kolkata';
+  var today = _fmtDate(new Date(), tz, 'yyyy-MM-dd');
+  var stamp = _fmtDate(new Date(), tz, 'yyyy-MM-dd HH:mm:ss');
+  var lock = LockService.getScriptLock();
+  var haveLock = false;
+  try {
+    haveLock = lock.tryLock(15000);
+    if (!haveLock) return { ok: false, error: 'Busy — try again.' };
+    var props = PropertiesService.getScriptProperties();
+    var closedMap = {};
+    try { closedMap = JSON.parse(props.getProperty('LEAGUE_CLOSED_WEEKS') || '{}') || {}; } catch (e) { closedMap = {}; }
+    var sh = _leagueSnapTab(true);
+    var all = _leagueSnapsAll();
+    var added = [], rows = [];
+    Object.keys(weeks).sort().forEach(function (ws) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(ws) || (Number(ws.slice(8, 10)) - 1) % 7 !== 0) return;
+      if (all.weeks[ws]) return;                                        // frozen already — never overwrite
+      var we = _leagueWeekEndOf(ws);
+      if (!(we < today || (closedMap[ws] && we <= today))) return;      // week not closed yet
+      var json = JSON.stringify(weeks[ws] || {});
+      if (json.length > 45000) return;
+      rows.push([ws, 'week', json, by, stamp]);
+      all.weeks[ws] = weeks[ws];
+      added.push(ws);
+    });
+    Object.keys(months).sort().forEach(function (mk) {
+      if (!/^\d{4}-\d{2}$/.test(mk) || all.months[mk]) return;
+      var y = Number(mk.slice(0, 4)), m = Number(mk.slice(5, 7)) - 1;
+      var dim = new Date(y, m + 1, 0).getDate();
+      if (mk + '-' + ('0' + dim).slice(-2) > today) return;              // month's last day hasn't come
+      for (var d = 1; d <= dim; d += 7) {                                // every week must be frozen first
+        if (!all.weeks[mk + '-' + ('0' + d).slice(-2)]) return;
+      }
+      var json = JSON.stringify(months[mk] || {});
+      if (json.length > 45000) return;
+      rows.push([mk, 'month', json, by, stamp]);
+      added.push(mk);
+    });
+    if (rows.length) {
+      sh.getRange(sh.getLastRow() + 1, 1, rows.length, 5).setNumberFormat('@').setValues(rows);
+      _appendLog(by, '', 'LEAGUE_SNAPSHOTS', 'Froze ' + added.join(', '));
+    }
+    return { ok: true, added: added, scriptVersion: SCRIPT_VERSION };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  } finally {
+    if (haveLock) { try { lock.releaseLock(); } catch (e) {} }
+  }
+}
+
 // ─── MONTHLY TARGET vs ACHIEVEMENT (sales invoices) ───────────────────────────
 // GET ?action=monthlyTargets&month=yyyy-mm  (any logged-in user)
 //
@@ -5554,7 +5674,10 @@ function handleLeagueGet(p) {
     // Weeks an admin closed early on their last day: { 'yyyy-mm-dd' (week start): { by, at } }.
     var closedWeeks = {};
     try { closedWeeks = JSON.parse(props.getProperty('LEAGUE_CLOSED_WEEKS') || '{}') || {}; } catch (e) { closedWeeks = {}; }
-    return { ok: true, negWeeks: negWeeks, billGodown: billGodown, negRevisions: negRevisions, closedWeeks: closedWeeks, scores: rows, monthlyTarget: target, weeklyTarget: wTarget, salesmanOfMonth: som, rosters: rosters, points: points, removedPlayers: removedPlayers, somPublished: somPublished, somWeights: somWeights, targetWeeks: targetWeeks, disciplineWeeks: disciplineWeeks, scriptVersion: SCRIPT_VERSION };
+    // Frozen weeks / months (League_Snapshots tab) — a closed week's scorecard never changes.
+    var snaps = { weeks: {}, months: {} };
+    try { snaps = _leagueSnapsAll(); } catch (e) {}
+    return { ok: true, weekSnaps: snaps.weeks, monthSnaps: snaps.months, negWeeks: negWeeks, billGodown: billGodown, negRevisions: negRevisions, closedWeeks: closedWeeks, scores: rows, monthlyTarget: target, weeklyTarget: wTarget, salesmanOfMonth: som, rosters: rosters, points: points, removedPlayers: removedPlayers, somPublished: somPublished, somWeights: somWeights, targetWeeks: targetWeeks, disciplineWeeks: disciplineWeeks, scriptVersion: SCRIPT_VERSION };
   } catch (e) { return { ok: false, error: e.message }; }
 }
 
@@ -5569,6 +5692,11 @@ function handleLeagueSaveScore(body) {
   var player = String((body && body.player) || '').trim();
   var team   = String((body && body.team) || '').trim();
   if (!date || !player) return { ok: false, error: 'date and player are required.' };
+  // A closed (frozen) week's score never changes — no manual entries for its dates.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    var fws = date.slice(0, 8) + ('0' + (Math.floor((Number(date.slice(8, 10)) - 1) / 7) * 7 + 1)).slice(-2);
+    if (_leagueWeekFrozen(fws)) return { ok: false, error: 'That league week is closed and its score is frozen — it can no longer be changed.' };
+  }
 
   try {
     var sh = _leagueTab();
@@ -5828,6 +5956,7 @@ function handleLeagueSaveConfig(body) {
         var dkey = 'LEAGUE_DISC_' + cwk.slice(0, 7), dm = {};
         try { dm = JSON.parse(props.getProperty(dkey) || '{}') || {}; } catch (e) { dm = {}; }
         if (dm[cwk]) { delete dm[cwk]; props.setProperty(dkey, JSON.stringify(dm)); }
+        try { _leagueDropSnaps(cwk); } catch (e) {}                       // frozen again when it closes
         _appendLog(by, '', 'LEAGUE_REOPEN_WEEK', cwk);
       } else {
         if (!closedMap[cwk]) closedMap[cwk] = { by: by, at: _fmtDate(new Date(), ctz, 'yyyy-MM-dd HH:mm:ss') };
