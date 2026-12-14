@@ -5063,6 +5063,13 @@ function leagueBillEligible(bill, so){
 // Bill sales of one OPS target row between two days of the month (inclusive).
 // Invoices with no date only count for the whole-month window. With an older
 // backend that sends no invoice lines, the unfiltered invoice totals are used.
+// Bill sales GENERATED (invoiced) between two days of the month — only invoices
+// dated inside the window, never bills carried in from earlier weeks by the
+// credit ledger. Used for the team's weekly bill-sales %, which is always
+// measured on the live week alone.
+function leagueBillInWeek(tr, bill, fromDay, toDay, dim){
+  return leagueBillOf(tr, bill ? { ...bill, ledger:null } : bill, fromDay, toDay, dim);
+}
 function leagueBillOf(tr, bill, fromDay, toDay, dim){
   if(!tr) return 0;
   // Credit ledger (see leagueBillLedger): bills are counted in the league week
@@ -5619,17 +5626,23 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
     const teamBasic  = players.reduce((s,p)=>s+p.auto.basic,0);
     const teamBill   = players.reduce((s,p)=>s+p.auto.bill,0);   // eligible bill sales (Monthly Target section)
     const teamOrders = players.reduce((s,p)=>s+p.auto.orderCount,0);
-    // Team target = the sum of its players' monthly bill-sales targets (OPS):
-    // weeks 1–4 → ÷ 4 against the week's bill sales; week 5 (and the whole-month
-    // window) → the full monthly target against month-to-date bill sales. With no
-    // individual targets in OPS the admin-set showroom target is used (split ÷ 2).
+    // Team target = the sum of its players' monthly bill-sales targets (OPS) ÷ 4,
+    // measured ONLY on the bill sales generated in this league week (invoice dated
+    // inside the week, order Complete) — never previous weeks' bills added to the
+    // live week, and never month-to-date. Week 5 (29th → month end) uses the same
+    // weekly target pro-rated to its days. The whole-month window keeps the full
+    // monthly target vs the month's bill sales. With no individual targets in OPS
+    // the admin-set showroom target is used (split ÷ 2).
     const monthTeamTarget = billReady ? team.players.reduce((s,pl)=>{ const tr=targetRowFor(bill.people,pl); return s+(tr&&tr.target>0?tr.target:0); },0) : 0;
     const wIdx = win.idx ? leagueWeekIdx(win) : 0;
-    const targetMonthly = monthTeamTarget>0 && (!wIdx || wIdx>=5);
-    let teamTarget = weeklyTeamTarget, teamAch = teamBill;
+    const targetMonthly = monthTeamTarget>0 && !wIdx;
+    const weekBill = wIdx && billReady
+      ? players.reduce((s,p)=>{ const tr=targetRowFor(bill.people,p); return s+(tr?leagueBillInWeek(tr, bill, wFrom, wTo, dim):0); },0)
+      : teamBill;
+    let teamTarget = weeklyTeamTarget, teamAch = weekBill;
     if(monthTeamTarget>0){
       if(targetMonthly){ teamTarget = Math.round(monthTeamTarget); teamAch = players.reduce((s,p)=>{ const tr=targetRowFor(bill.people,p); return s+(tr?leagueBillOf(tr, bill, 1, wTo, dim):0); },0); }
-      else teamTarget = Math.round(monthTeamTarget/4);
+      else teamTarget = Math.round(monthTeamTarget/4 * (wIdx>=5 ? days/7 : 1));
     }
     const salesPct   = teamTarget>0 ? Math.round(teamAch/teamTarget*100) : 0;
     const playerPts  = players.reduce((s,p)=>s+p.pts,0);
@@ -5987,7 +6000,7 @@ function LeagueTeamCard({team, isLeader, decided, pts}) {
         {/* Target progress */}
         <div style={{marginTop:9}}>
           <div style={{display:'flex',justifyContent:'space-between',fontSize:10,opacity:.85,marginBottom:3}}>
-            <span>Bill sales {team.billReady?_fmtAmt(team.teamTargetAch):'(loading…)'}{team.targetMonthly?' (month to date) vs monthly target ':' vs weekly target '}{team.weeklyTeamTarget>0?_fmtAmt(team.weeklyTeamTarget):''}</span><span style={{fontWeight:800}}>{team.weeklyTeamTarget>0?team.salesPct+'%':'set target'}</span>
+            <span>Bill sales {team.billReady?_fmtAmt(team.teamTargetAch):'(loading…)'}{team.targetMonthly?' (month to date) vs monthly target ':' this week vs weekly target '}{team.weeklyTeamTarget>0?_fmtAmt(team.weeklyTeamTarget):''}</span><span style={{fontWeight:800}}>{team.weeklyTeamTarget>0?team.salesPct+'%':'set target'}</span>
           </div>
           <div style={{height:6,borderRadius:99,background:'rgba(255,255,255,.22)',overflow:'hidden'}}>
             <div style={{height:'100%',width:Math.min(100,team.salesPct)+'%',background:'#fff',borderRadius:99}}/>
@@ -7061,7 +7074,7 @@ function LeagueScreen({ctx}) {
                 ['Happy calling',_ptsTxt(PTS.happyCalling)+' per order with a Happy Code (auto)'],
                 ['Lead converted',_ptsTxt(PTS.leadBooked)+' when a lead you added books an order on a LATER day (auto, matched by phone), plus '+_ptsTxt(PTS.leadCompleted)+' more once that order is marked Complete (Installation Done) — credited in the week it is completed. Lead added and sold on the same day → no points'],
                 ['Weekly bill sales target (auto)','weeks 1–4: your weekly target = your monthly bill-sales target ÷ 4; achieve it within that week (bill sales of orders Complete / Installation Done) → '+_ptsTxt(Math.abs(PTS.targetWeek))+'. Week 5 (29th → month end) only: '+_ptsTxt(Math.abs(PTS.targetWeek))+' if your total bill sales for the entire month reach 100% of your monthly target, else no points (a 28-day month has no week 5). Not achieved → 0 — no minus marking. Settled on the last day of each week. No monthly target set → no points'],
-                ['Team bill sales target','team weekly target = the sum of its players\' monthly targets ÷ 4 (weeks 1–4); in week 5 the team is measured on month-to-date bill sales against its full monthly target'],
+                ['Team bill sales target','team weekly target = the sum of its players\' monthly targets ÷ 4, measured only on the bill sales generated in the live week (invoice dated in that week, order Complete) — previous weeks\' bills are never added. Week 5 (29th → month end) uses the same target pro-rated to its days'],
                 ['Target ± points (manual)','the admin can also add or deduct extra points'],
                 ['Overdue delivery (auto)',_ptsTxt(-Math.abs(PTS.overdueDelivery))+' per order whose delivery date has passed and is not yet Scheduled / Delivered / Installation Done'],
                 ['Pending WON (auto)',_ptsTxt(-Math.abs(PTS.pendingWon))+' per order still without its WON / SO No more than 24 hours after booking'],
