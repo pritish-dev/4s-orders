@@ -1366,15 +1366,14 @@ function isOrderSubmitted(o) {
 }
 
 // ─── ORDER CHANGE APPROVAL ──────────────────────────────────
-// Everyone can edit a submitted order, but a NON-admin's edit is sent to an
-// admin for approval instead of being saved straight away. The one exception
-// is the quick operational fields below (WON / SO No, money receipts or challan,
-// finance-payment details and delivery status): changing only these saves
-// directly, as before, so day-to-day updates are never held up. If an edit
-// touches anything else, the whole edit goes for approval.
-const QUICK_EDIT_KEYS = ['won','moneyReceipts','receiptNo','earnest','challanNo','challanDate',
-  'godrejReimbursement','godrejReimbursementDate','pineLabsCards','bajajEmi',
-  'deliveryStatus','deliveredItems','plannedDly','followUp','happyCode','happyCodeDate'];
+// Everyone can edit a submitted order. A NON-admin's edit needs admin approval
+// ONLY when it changes the VALUE of the order: the items on it (an item added /
+// removed / swapped), an item's quantity, an item's discount % or selling price,
+// the order-wide discount %, or the order total. Every other change (customer
+// details, address, measurements, payments, WON, delivery status, warehouse …)
+// is auto-approved and saved straight away. EVERY change — auto-approved or
+// approved by an admin — is written to the audit log with its before → after
+// values (see orderChangeLogText / doSaveOrder), so it can always be traced.
 // Keys that are bookkeeping / derived and never count as a change.
 const DIFF_IGNORE_KEYS = ['clientId','_queuedAt','by','byName','totalWithTax','source','amt','status',
   'orderStatus','no','internalNo','rows','wardrobeLength','wardrobeWidth','wardrobeHeight','items'];
@@ -1449,8 +1448,26 @@ function orderChangedKeys(before, after) {
   if (_itemsCmp(b.items) !== _itemsCmp(a.items)) out.push('items');
   return out;
 }
-// True when a change needs admin approval (it touches a non-quick field).
-function changeNeedsApproval(keys) { return (keys || []).some(k => QUICK_EDIT_KEYS.indexOf(k) < 0); }
+// True when a change alters the VALUE of the order and so needs admin approval:
+// items added / removed / swapped, an item's qty, discount % or selling price,
+// the order discount %, or the order total. Lines are compared by item code +
+// price + discount with quantities summed, so re-ordering lines or splitting a
+// line across warehouses (same items, same value) is not a value change.
+function _itemsValueSig(items) {
+  const m = {};
+  (items || []).forEach(it => {
+    const v = _itemView(it);
+    const k = [v.code || v.name, _cmpVal(v.disc), Math.round(Number(v.sell) || 0)].join('|');
+    m[k] = (m[k] || 0) + (Number(v.qty) || 0);
+  });
+  return JSON.stringify(Object.keys(m).filter(k => m[k]).sort().map(k => [k, m[k]]));
+}
+function orderValueChanged(before, after) {
+  const b = _orderForDiff(before), a = _orderForDiff(after);
+  if (_cmpVal(b.orderDiscount) !== _cmpVal(a.orderDiscount)) return true;
+  if (_itemsValueSig(b.items) !== _itemsValueSig(a.items)) return true;
+  return Math.round(orderTotals(b).total) !== Math.round(orderTotals(a).total);
+}
 
 // Human-readable value for the approval screen.
 function fmtChangeVal(k, v) {
@@ -1506,6 +1523,15 @@ function orderChangeRows(before, after) {
   const tb = orderTotals(b).total, ta = orderTotals(a).total;
   if (Math.round(tb) !== Math.round(ta)) rows.push({ group:'Totals', label:'Order total (incl. GST)', before: rs(tb), after: rs(ta), kind:'changed' });
   return rows;
+}
+// Full before → after text of a change, one line per changed field / item, for
+// the audit log ("Floor: 2 → 3 | Items · Qty: 1 → 2 | …").
+function orderChangeLogText(before, after) {
+  const one = v => String(v == null ? '' : v).replace(/\s*\n\s*/g, '; ');
+  return orderChangeRows(before, after).map(r =>
+    (r.group === 'Order details' ? '' : r.group + ' · ') + r.label + ': ' +
+    (r.kind === 'added' ? 'ADDED ' + one(r.after) : r.kind === 'removed' ? 'REMOVED ' + one(r.before) : one(r.before) + ' → ' + one(r.after))
+  ).join(' | ');
 }
 // One-line summary of a change ("Customer name, Items, Floor") for lists / the sheet.
 function orderChangeSummary(before, after) {
@@ -4473,7 +4499,16 @@ function App() {
     _savingIds.add(clientId);
     setLoading(true);
     try {
-      const res = await apiPost({ action:'saveOrder', order:{ ...draft, totalWithTax: orderTotals(draft).total, by: user?.code, byName: user?.name } });
+      // Audit trail: when an existing order is re-saved, log exactly what changed
+      // (before → after) against the version currently saved on the server.
+      let changeLog = '';
+      if (draft.no || draft.internalNo) {
+        try {
+          const live = (orders||[]).find(x => x && ((draft.no && x.no === draft.no) || (draft.internalNo && Number(x.internalNo) === Number(draft.internalNo))));
+          if (live) changeLog = orderChangeLogText({ ...BLANK_ORDER(), ...normalizeLoadedOrder(live) }, draft).slice(0, 20000);
+        } catch(e) {}
+      }
+      const res = await apiPost({ action:'saveOrder', order:{ ...draft, totalWithTax: orderTotals(draft).total, by: user?.code, byName: user?.name, changeLog } });
       if (res.ok) {
         const saved = {...draft, no: res.orderNo, internalNo: res.internalNo, orderFormReceiptNo: res.orderFormReceiptNo || draft.orderFormReceiptNo,
           date: draft.date || res.orderDate || '', time: draft.time || res.orderTime || ''};
@@ -11342,10 +11377,10 @@ function OrderFormScreen({ctx, viewOnly}) {
   const isAdmin = normRole(user?.role) === 'admin';
   // A DRAFT or brand-new order is fully editable by everyone and saves directly.
   // A SUBMITTED order is also fully editable by everyone, but a non-admin's edit
-  // needs admin approval: changing only the quick fields (WON, money receipts /
-  // challan, delivery status) saves straight away; anything else is sent to an
-  // admin, who sees every change highlighted before approving it. Admins' edits
-  // always save directly.
+  // needs admin approval only when it changes the order's VALUE (items, qty,
+  // discount %, amount) — the admin sees every change highlighted before
+  // approving it. All other edits are auto-approved and save straight away.
+  // Admins' edits always save directly. Every change is logged.
   const needsApproval = isOrderSubmitted(o) && !isAdmin && !!(o.no || o.internalNo);
   const myPending = needsApproval ? pendingChangesFor(ctx.changeRequests, o) : [];
   const [warehouseSplit,setWarehouseSplit] = React.useState(null);   // index of the item being split
@@ -11724,8 +11759,9 @@ function OrderFormScreen({ctx, viewOnly}) {
   }
 
   // Non-admin edit of a submitted order. Compare against the order as it is saved
-  // on the server: quick-field-only edits save directly; anything else is sent
-  // to an admin for approval (the order itself stays unchanged until approved).
+  // on the server: edits that don't change the order's value save directly;
+  // a value change (items / qty / discount % / amount) is sent to an admin for
+  // approval (the order itself stays unchanged until approved).
   async function handleSubmitForApproval() {
     const live = (ctx.orders||[]).find(x => x && ((o.no && x.no === o.no) || (o.internalNo && Number(x.internalNo) === Number(o.internalNo))));
     const before = live ? {...BLANK_ORDER(), ...normalizeLoadedOrder(live)} : null;
@@ -11733,9 +11769,11 @@ function OrderFormScreen({ctx, viewOnly}) {
     const after = withMeasurements({...o, orderStatus:'submitted', salesExec:(o.salesExec||user?.name||'').trim().toUpperCase(), source:o.awareness||o.source||''});
     const keys = orderChangedKeys(before, after);
     if(!keys.length){ ctx.showToast('No changes to save','warn'); return; }
-    if(!changeNeedsApproval(keys)){
+    // Only a change to the order's VALUE (items, qty, discount %, amount) needs an
+    // admin; anything else is auto-approved and saved now (and logged).
+    if(!orderValueChanged(before, after)){
       const saved = await doSaveOrder(after);
-      if(saved){ setOrder(saved); ctx.showToast('Order updated ✓','ok'); nav('history'); }
+      if(saved){ setOrder(saved); ctx.showToast('Order updated ✓ (auto-approved · change logged)','ok'); nav('history'); }
       return;
     }
     rememberMeasurements(after);
@@ -11795,7 +11833,7 @@ function OrderFormScreen({ctx, viewOnly}) {
       <StockRibbon syncedAt={ctx.syncedAt}/>
       {needsApproval && !viewOnly && (
         <div style={{flexShrink:0,padding:'9px 14px',background:T.warnSoft,borderBottom:'1px solid #e6cc95',color:T.warn,fontSize:11,fontWeight:600,lineHeight:1.5}}>
-          This order is submitted — your changes need <b>admin approval</b> before they are saved. Updating only the <b>WON</b>, <b>{(isB2B(o)||isFreeStock(o)||isChallanPayment(o))?'challan':'money receipts'}</b> or <b>delivery status</b> saves straight away.
+          This order is submitted — changes to its <b>value</b> (<b>items</b>, <b>quantity</b>, <b>discount %</b> or <b>amount</b>) need <b>admin approval</b> before they are saved. Every other change is <b>auto-approved</b> and saves straight away. All changes are logged.
           {myPending.length>0 && (
             <div style={{marginTop:6,paddingTop:6,borderTop:'1px dashed #e6cc95',color:T.ink2}}>
               ⏳ {myPending.length} change{myPending.length>1?'s':''} already waiting for approval ({myPending.map(r=>r.requestedByName||r.requestedBy).join(', ')}).

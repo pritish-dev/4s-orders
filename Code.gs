@@ -31,7 +31,7 @@ var OPS_SHEET_ID    = '12RtOVqlOicoGlF2oLRBv3wB9eeludiz08AFKbhPcNqs';
 // CRM spreadsheet ("B2C FRANCHISE APP ORDER DETAILS 26-27") — one row per ordered item
 var CRM_SHEET_ID    = '1wFpK-WokcZB6k1vzG7B6JO5TdGHrUwdgvVm_-UQse54';
 var CRM_TAB_NAME    = 'B2C FRANCHISE APP ORDER DETAILS 26-27';
-var SCRIPT_VERSION  = 'v94';   // bump this whenever you redeploy
+var SCRIPT_VERSION  = 'v95';   // bump this whenever you redeploy
 // MIS_Daily tab (in the OPS sheet) — Godrej MIS committed-stock feed, imported by
 // the CRM dashboard (godrej-crm-streamlit) from the daily Godrej MIS e-mail.
 // Keyed by SO_NO (= the order's WON / Godrej SO number).
@@ -2495,7 +2495,12 @@ function handleSaveOrder(o) {
     // Audit: CREATE for a brand-new booking, EDIT when it already had an order no.
     var who = o.byName || o.by || o.salesExec || '';
     var act = (o.no || o.internalNo) ? 'EDIT_ORDER' : 'CREATE_ORDER';
-    _appendLog(who, res.orderNo, act, (o.customer || '') + (o.totalWithTax ? ' · ₹' + (Number(o.totalWithTax) || 0) : ''));
+    // The app sends `changeLog` (every changed field / item, before → after) when an
+    // existing order is re-saved, so each change — auto-approved or admin-approved —
+    // is traceable in the audit log.
+    var chg = String(o.changeLog || '').trim();
+    _appendLog(who, res.orderNo, act, (o.customer || '') + (o.totalWithTax ? ' · ₹' + (Number(o.totalWithTax) || 0) : '') +
+      (chg ? ' · Changes: ' + chg.slice(0, 40000) : ''));
     return { ok: true, orderNo: res.orderNo, internalNo: res.internalNo, orderFormReceiptNo: res.orderFormReceiptNo, orderDate: res.orderDate || '', orderTime: res.orderTime || '', crmRows: res.rows };
   } finally {
     if (haveLock) { try { lock.releaseLock(); } catch (e) {} }
@@ -4372,8 +4377,8 @@ function handleAuditLog(p) {
 }
 
 // ─── ORDER CHANGE REQUESTS (admin approval) ──────────────────────────────────
-// Anyone may edit a submitted order, but when a NON-admin changes anything beyond
-// the quick operational fields (WON, money receipts, delivery status), the edit
+// Anyone may edit a submitted order, but when a NON-admin changes the order's
+// VALUE (items, item quantity, discount %, order amount), the edit
 // is not written to the CRM straight away. The app files it here as a change
 // request instead — a snapshot of the order BEFORE the edit plus the proposed
 // order AFTER it — and an admin reviews the highlighted differences and approves
