@@ -5822,6 +5822,69 @@ function _lakh(n){ return '₹'+((Number(n)||0)/100000).toFixed(2)+' L'; }
 // uses this one function so the figures always match.
 function monthBillTotal(d){ return ((d&&d.people)||[]).reduce((s,r)=>s+(Number(r&&r.invoiced)||0),0); }
 function monthTargetTotal(d){ return ((d&&d.people)||[]).reduce((s,r)=>s+(Number(r&&r.target)||0),0); }
+// Week-by-week bill sales of the month for the 4S Premier League monthly page —
+// EVERY bill in the Monthly Target section, by invoice date (days 1–7 = week 1,
+// 8–14 = week 2, …, 29+ = week 5), per salesperson row. For every row the weeks
+// (+ any undated bills) add up EXACTLY to its Monthly Target figure, and the rows
+// add up to the Monthly Target TOTAL (monthBillTotal).
+// Points still count only bills whose order is Complete (Installation Done) — or
+// Delivery at Godown when the admin switch is on. For each row this also returns
+// that counted part and the bills NOT counted yet, grouped by order, with what
+// has to happen for them to count (mark the order Installation Done, fix the WON…).
+function leagueBillBreakdown(d, nWeeks, soIdx, godown, teams){
+  if(!d || !Array.isArray(d.people)) return null;
+  nWeeks = Math.max(1, nWeeks||5);
+  const byRow = new Map();                 // OPS row → { pl, team } for league players
+  (teams||[]).forEach(t=>t.players.forEach(pl=>{ const tr=targetRowFor(d.people, pl); if(tr && !byRow.has(tr)) byRow.set(tr, { pl, team:t }); }));
+  const elig = { soIdx, godown };
+  const rows = d.people.map(r=>{
+    const total = Math.round(Number(r&&r.invoiced)||0);
+    const lined = Array.isArray(r.lines);
+    const wk = Array(nWeeks).fill(0); let undated = 0, counted = null;
+    const pend = new Map();
+    if(lined){
+      counted = 0;
+      r.lines.forEach(l=>{
+        const so = String(l&&l[0]!=null?l[0]:'').trim(), day = Number(l&&l[1])||0, amt = Number(l&&l[2])||0;
+        if(day) wk[Math.min(nWeeks, Math.floor((day-1)/7)+1)-1] += amt; else undated += amt;
+        if(leagueBillEligible(elig, so)){ counted += amt; return; }
+        const o = so ? (soIdx && soIdx.get(so.toUpperCase())) : null;
+        const k = so.toUpperCase() || '(no SO)';
+        const e = pend.get(k) || { so, order:o, amt:0, bills:0,
+          reason: !so ? 'Invoice has no Sales Order No' : !o ? 'SO No not found on any order in the app — check the order\'s WON'
+            : isCancelled(o) ? 'Order is cancelled' : 'Status "'+(String(o.deliveryStatus||'').trim()||'Pending')+'" — mark it Installation Done' };
+        e.amt += amt; e.bills++; pend.set(k, e);
+      });
+    } else {
+      Object.keys(r.weekly||{}).forEach(k=>{ const i = Math.min(nWeeks, Math.max(1, Number(k)||1))-1; wk[i] += Number(r.weekly[k])||0; });
+    }
+    const weeks = wk.map(v=>Math.round(v));
+    let und = Math.round(undated);
+    // Invoice lines are rounded to paise and the row total to rupees — put the
+    // rounding residue on the last week with bills, so weeks + undated = total exactly.
+    const diff = total - weeks.reduce((a,b)=>a+b,0) - und;
+    if(diff){
+      let li = -1; weeks.forEach((v,i)=>{ if(v) li = i; });
+      if(lined && li>=0 && Math.abs(diff) <= r.lines.length+1) weeks[li] += diff;
+      else und += diff;                        // older data: bills with no date
+    }
+    const pending = Array.from(pend.values()).map(e=>({ ...e, amt:Math.round(e.amt) })).sort((a,b)=>b.amt-a.amt);
+    const lp = byRow.get(r) || null;
+    return { key:String(r.key||r.name||''), name:String(r.name||r.key||'—'), total, weeks, undated:und,
+      counted: counted==null ? null : Math.round(counted), pending, pendingAmt: pending.reduce((s2,e)=>s2+e.amt,0),
+      player: lp ? lp.pl : null, team: lp ? lp.team : null };
+  });
+  // League players first (in roster order), then everyone else by bill sales.
+  const order = []; (teams||[]).forEach(t=>t.players.forEach(pl=>order.push(pl.name)));
+  rows.sort((a,b)=>{
+    const ia = a.player ? order.indexOf(a.player.name) : 1e9, ib = b.player ? order.indexOf(b.player.name) : 1e9;
+    return (ia-ib) || (b.total-a.total);
+  });
+  const weekTot = Array(nWeeks).fill(0).map((_,i)=>rows.reduce((s2,r)=>s2+r.weeks[i],0));
+  return { rows, weekTot, undated: rows.reduce((s2,r)=>s2+r.undated,0), total: monthBillTotal(d),
+    counted: rows.reduce((s2,r)=>s2+(r.player && r.counted!=null ? r.counted : 0),0),
+    pendingAmt: rows.reduce((s2,r)=>s2+(r.player ? r.pendingAmt : 0),0), lined: rows.some(r=>r.counted!=null) };
+}
 function _fetchedAtTxt(at){ return at ? new Date(at).toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'}) : ''; }
 // Open WhatsApp with a prepared message (the user picks the chat / group).
 function _waShareText(text){ try { window.open('https://wa.me/?text='+encodeURIComponent(text), '_blank'); } catch(e) {} }
@@ -6357,6 +6420,11 @@ function LeagueScreen({ctx}) {
     }));
     return { invoiced: monthBillTotal(d), counted, godownAmt, lined, noSO: d.invoiceHasSO===false };
   })();
+  // Week-wise bill sales of EVERY bill (adds up to the Monthly Target TOTAL), with
+  // the part that counts for points and the orders still to be completed.
+  const billWeeks = React.useMemo(()=>leagueBillBreakdown(moTgt.data, mo.weeks.length, soIdx, billGodown, teams),
+    [moTgt.data, mo.monthKey, soIdx, billGodown, teams]);
+  const [billOpen,setBillOpen] = useState('');     // row key whose not-counted orders are expanded
   const tgtPeople = ((((monthTargets||{})[mo.monthKey]||{}).data)||{}).people || [];
   const somW    = somWeightsOf(league);
   const somRows = isAdmin ? computeSOM(mstd.monthStd.teams.reduce((acc,t)=>acc.concat(t.players.map(p=>({...p,team:t}))),[]), tgtPeople, somW, moBill) : [];
@@ -6776,6 +6844,10 @@ function LeagueScreen({ctx}) {
                 <span style={{fontSize:12,fontWeight:800,color:T.ink}}>Monthly Bill Sales Target:</span>
                 <span style={{fontSize:14,fontWeight:900,fontFamily:T.mono,color:T.ink}}>{mT>0?_fmtAmt(mT):(moTgt.loading?'loading…':'—')}</span>
               </div>
+              <div style={{display:'flex',justifyContent:'space-between',alignItems:'baseline',gap:8,marginTop:3}}>
+                <span style={{fontSize:12,fontWeight:800,color:T.ink}}>Total Bill Sales <span style={{fontSize:10,fontWeight:600,color:T.ink4}}>· {mo.label} · every bill</span></span>
+                <span style={{fontSize:14,fontWeight:900,fontFamily:T.mono,color:mT>0&&billWeeks&&billWeeks.total>=mT?T.ok:T.ink}}>{billWeeks?_fmtAmt(billWeeks.total)+(mT>0?' · '+Math.round(billWeeks.total/mT*100)+'%':''):(moTgt.loading?'loading…':'—')}</span>
+              </div>
               {!monthly&&(
                 <div style={{marginTop:6,paddingTop:6,borderTop:`1px solid ${T.line}`}}>
                   <div style={{fontSize:11,fontWeight:800,color:T.ink3}}>Team wise weekly bill sales Target <span style={{fontWeight:600,color:T.ink4}}>· Week {selWeek.idx}</span></div>
@@ -6844,6 +6916,73 @@ function LeagueScreen({ctx}) {
             )}
           </div>
         </div>
+
+        {/* Week-wise bill sales — EVERY bill; adds up to the Monthly Target TOTAL */}
+        {billWeeks&&(()=>{ const BW=billWeeks; const nW=BW.weekTot.length; const hasUnd=BW.undated!==0;
+          const cell={padding:'5px 4px',textAlign:'right',fontFamily:T.mono,fontSize:10.5,whiteSpace:'nowrap'};
+          const amt=v=>v?_fmtAmt(v):'—';
+          return (
+          <div style={{padding:'8px 16px 0'}}>
+            <div style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,padding:'10px 12px'}}>
+              <div style={{display:'flex',justifyContent:'space-between',alignItems:'baseline',gap:8}}>
+                <div style={{fontSize:12,fontWeight:800,color:T.ink}}>📅 Bill sales week-wise · {mo.label}</div>
+                <div style={{fontSize:14,fontWeight:900,fontFamily:T.mono,color:T.ink}}>{_fmtAmt(BW.total)}</div>
+              </div>
+              <div style={{fontSize:9.5,color:T.ink4,lineHeight:1.45,marginTop:1}}>Every bill generated (by invoice date). The weeks of every salesperson add up to their Monthly Target figure, and the total is the <b>Monthly Target TOTAL</b>. Points count only bills whose order is <b>Complete (Installation Done)</b>{billGodown?' or at the godown':''}.</div>
+              <div style={{overflowX:'auto',marginTop:8}}>
+                <table style={{width:'100%',borderCollapse:'collapse',minWidth:300+nW*40}}>
+                  <thead><tr style={{borderBottom:`1.5px solid ${T.ink}`}}>
+                    <th style={{...cell,textAlign:'left',fontFamily:'inherit',fontSize:9.5,color:T.ink4}}>SALESPERSON</th>
+                    {BW.weekTot.map((_,i)=><th key={i} style={{...cell,fontFamily:'inherit',fontSize:9.5,color:T.ink4}}>W{i+1}</th>)}
+                    {hasUnd&&<th style={{...cell,fontFamily:'inherit',fontSize:9.5,color:T.ink4}}>NO DATE</th>}
+                    <th style={{...cell,fontFamily:'inherit',fontSize:9.5,color:T.ink4}}>TOTAL</th>
+                  </tr></thead>
+                  <tbody>
+                    {BW.rows.map(r=>(
+                      <React.Fragment key={r.key}>
+                        <tr style={{borderTop:`1px solid ${T.line}`}}>
+                          <td style={{...cell,textAlign:'left',fontFamily:'inherit',fontWeight:800,color:r.team?r.team.accent:T.ink3}}>{r.player?r.player.name:r.name}</td>
+                          {r.weeks.map((v,i)=><td key={i} style={{...cell,color:v?T.ink:T.ink4}}>{amt(v)}</td>)}
+                          {hasUnd&&<td style={{...cell,color:r.undated?T.ink:T.ink4}}>{amt(r.undated)}</td>}
+                          <td style={{...cell,fontWeight:900}}>{_fmtAmt(r.total)}</td>
+                        </tr>
+                        {r.player&&r.counted!=null&&r.total>0&&(
+                          <tr><td colSpan={nW+2+(hasUnd?1:0)} style={{padding:'0 4px 6px'}}>
+                            <div style={{fontSize:9.5,color:T.ink4,lineHeight:1.45}}>
+                              For points (Complete): <b style={{color:T.ok,fontFamily:T.mono}}>{_fmtAmt(r.counted)}</b>
+                              {r.pendingAmt>0
+                                ? <> · Not counted yet: <span onClick={()=>setBillOpen(k=>k===r.key?'':r.key)} style={{color:T.bad,fontWeight:800,cursor:'pointer',textDecoration:'underline'}}>{_fmtAmt(r.pendingAmt)} · {r.pending.length} order{r.pending.length===1?'':'s'} {billOpen===r.key?'▲':'▼'}</span></>
+                                : <span style={{color:T.ok}}> · all bills counted ✓</span>}
+                            </div>
+                            {billOpen===r.key&&r.pending.length>0&&(
+                              <div style={{marginTop:4,border:`1px solid ${T.line}`,borderRadius:6,overflow:'hidden'}}>
+                                {r.pending.map((e,j)=>(
+                                  <div key={j} style={{display:'flex',gap:8,alignItems:'flex-start',padding:'5px 8px',borderTop:j?`1px solid ${T.line}`:'none',background:j%2?'#fff':(T.paper2||'#f7f7f8')}}>
+                                    <div style={{flex:1,minWidth:0}}>
+                                      <div style={{fontSize:10.5,fontWeight:800,color:T.ink}}>{e.order?((e.order.no||'—')+' · '+(e.order.customer||'')):('SO '+(e.so||'—'))}</div>
+                                      <div style={{fontSize:9.5,color:T.ink4}}>{e.so?'SO '+e.so+' · ':''}{e.bills} bill{e.bills===1?'':'s'} · <span style={{color:T.bad,fontWeight:700}}>{e.reason}</span></div>
+                                    </div>
+                                    <div style={{fontSize:10.5,fontWeight:900,fontFamily:T.mono,color:T.ink,whiteSpace:'nowrap'}}>{_fmtAmt(e.amt)}</div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </td></tr>
+                        )}
+                      </React.Fragment>
+                    ))}
+                    <tr style={{borderTop:`1.5px solid ${T.ink}`,background:T.paper2||'#f7f7f8'}}>
+                      <td style={{...cell,textAlign:'left',fontFamily:'inherit',fontWeight:900}}>TOTAL</td>
+                      {BW.weekTot.map((v,i)=><td key={i} style={{...cell,fontWeight:800}}>{amt(v)}</td>)}
+                      {hasUnd&&<td style={{...cell,fontWeight:800}}>{amt(BW.undated)}</td>}
+                      <td style={{...cell,fontWeight:900}}>{_fmtAmt(BW.total)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              {BW.lined&&<div style={{fontSize:10,color:T.ink3,marginTop:6,lineHeight:1.45}}>League players: <b style={{color:T.ok}}>{_fmtAmt(BW.counted)}</b> counts for points{BW.pendingAmt>0?<> · <b style={{color:T.bad}}>{_fmtAmt(BW.pendingAmt)}</b> waits for orders to be marked <b>Installation Done</b> — tap a player's red figure to see which orders.</>:' · every bill counted ✓'}</div>}
+            </div>
+          </div>); })()}
 
         {/* Minus points for this week — admin switch (short weeks are off by default) */}
         {(selTargetRows||discRows)&&(isAdmin || !negOn)&&(
