@@ -31,7 +31,7 @@ var OPS_SHEET_ID    = '12RtOVqlOicoGlF2oLRBv3wB9eeludiz08AFKbhPcNqs';
 // CRM spreadsheet ("B2C FRANCHISE APP ORDER DETAILS 26-27") — one row per ordered item
 var CRM_SHEET_ID    = '1wFpK-WokcZB6k1vzG7B6JO5TdGHrUwdgvVm_-UQse54';
 var CRM_TAB_NAME    = 'B2C FRANCHISE APP ORDER DETAILS 26-27';
-var SCRIPT_VERSION  = 'v95';   // bump this whenever you redeploy
+var SCRIPT_VERSION  = 'v96';   // bump this whenever you redeploy
 // MIS_Daily tab (in the OPS sheet) — Godrej MIS committed-stock feed, imported by
 // the CRM dashboard (godrej-crm-streamlit) from the daily Godrej MIS e-mail.
 // Keyed by SO_NO (= the order's WON / Godrej SO number).
@@ -5437,6 +5437,14 @@ function handleMonthlyTargets(p) {
         var cFY = _mtCol(thk, ['FY', 'FINANCIALYEAR']);
         var cM  = _mtCol(thk, ['MONTH']);
         var cT  = _mtCol(thk, ['TARGET']);
+        // The CRM dashboard writes a store-level target revision into a
+        // per-month column "UPDATED TARGET <MONTH>" (e.g. "UPDATED TARGET
+        // DECEMBER") and leaves the original TARGET as the baseline. The live
+        // target is that month's UPDATED figure when set (> 0), else TARGET —
+        // exactly what the CRM shows. Also accepts a plain "UPDATED TARGET".
+        var cU = thk.indexOf('UPDATEDTARGET' + monthName);
+        if (cU < 0) cU = thk.indexOf('UPDATEDTARGET');
+        if (cU < 0) cU = thk.indexOf('UPDATEDTARGETLAKH');
         if (cM < 0) {
           targetError = '"' + targetTab + '" has no MONTH column.';
         } else {
@@ -5454,11 +5462,16 @@ function handleMonthlyTargets(p) {
           (exact.length ? exact : loose).forEach(function (tr) {
             var pr2 = person(tr[cP]);
             if (!pr2) return;
-            var raw = _mtNum(tr[cT]);
+            var base = _mtNum(tr[cT]);
+            var upd  = cU >= 0 ? _mtNum(tr[cU]) : 0;
+            var raw  = upd > 0 ? upd : base;          // CRM's effective target
             // TARGET is in lakh (15 → ₹15,00,000). A figure of 1000+ is taken as
             // already being in rupees.
+            function toRs(v) { return v >= 1000 ? Math.round(v) : Math.round(v * 100000); }
             pr2.targetLakh = raw >= 1000 ? Math.round(raw / 1000) / 100 : raw;
-            pr2.target     = raw >= 1000 ? Math.round(raw) : Math.round(raw * 100000);
+            pr2.target     = toRs(raw);
+            pr2.baseTarget = toRs(base);              // original start-of-month target
+            pr2.targetUpdated = upd > 0;
             pr2.hasTarget  = true;
             pr2.name       = String(tr[cP]).trim().replace(/\s+/g, ' ').toUpperCase();   // the target sheet's spelling wins
           });
