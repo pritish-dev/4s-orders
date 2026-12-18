@@ -31,7 +31,7 @@ var OPS_SHEET_ID    = '12RtOVqlOicoGlF2oLRBv3wB9eeludiz08AFKbhPcNqs';
 // CRM spreadsheet ("B2C FRANCHISE APP ORDER DETAILS 26-27") — one row per ordered item
 var CRM_SHEET_ID    = '1wFpK-WokcZB6k1vzG7B6JO5TdGHrUwdgvVm_-UQse54';
 var CRM_TAB_NAME    = 'B2C FRANCHISE APP ORDER DETAILS 26-27';
-var SCRIPT_VERSION  = 'v97';   // bump this whenever you redeploy
+var SCRIPT_VERSION  = 'v98';   // bump this whenever you redeploy
 // MIS_Daily tab (in the OPS sheet) — Godrej MIS committed-stock feed, imported by
 // the CRM dashboard (godrej-crm-streamlit) from the daily Godrej MIS e-mail.
 // Keyed by SO_NO (= the order's WON / Godrej SO number).
@@ -321,6 +321,7 @@ function doPost(e) {
       case 'addLead':         result = handleAddLead(body);           break;
       case 'editLead':        result = handleEditLead(body);          break;
       case 'deleteLead':      result = handleDeleteLead(body);        break;
+      case 'resetLead':       result = handleResetLead(body);         break;
       case 'sendWhatsApp':    result = handleSendWhatsApp(body);      break;
       case 'markOfferSent':   result = handleMarkOfferSent(body);     break;
       case 'resetOffersSent': result = handleResetOffersSent(body);   break;
@@ -4829,7 +4830,10 @@ function _leadCols(sh) {
     product:  find(function (s) { return s.indexOf('product') >= 0 || s.indexOf('detail') >= 0; }, 4),
     amount:   find(function (s) { return s.indexOf('amount') >= 0 || s.indexOf('value') >= 0; }, 5),
     // No positional fallback: older tabs simply have no TIME column (-1).
-    time:     find(function (s) { return s === 'time' || s.indexOf('time') === 0 || s.indexOf(' time') >= 0; }, -1)
+    time:     find(function (s) { return s === 'time' || s.indexOf('time') === 0 || s.indexOf(' time') >= 0; }, -1),
+    // RESETS: comma-separated yyyy-mm-dd dates on which a Lost lead was reset
+    // (restarting its 30-day clock). Appended on the first reset (-1 until then).
+    resets:   find(function (s) { return s.indexOf('reset') === 0; }, -1)
   };
 }
 
@@ -4848,6 +4852,13 @@ function _ensureLeadTimeCol(sh) {
 function _leadTimeStr(v, tz) {
   if (v instanceof Date && !isNaN(v.getTime())) return _fmtDate(v, tz, 'hh:mm a');
   return String(v == null ? '' : v).trim();
+}
+
+// A RESETS cell as "yyyy-mm-dd,yyyy-mm-dd" (Sheets may have turned a lone date
+// into a Date value).
+function _leadResetsStr(v, tz) {
+  if (v instanceof Date && !isNaN(v.getTime())) return _fmtDate(v, tz, 'yyyy-MM-dd');
+  return String(v == null ? '' : v).split(/[,;\s]+/).filter(function (x) { return /^\d{4}-\d{2}-\d{2}$/.test(x); }).join(',');
 }
 
 // Read every salesperson's leads, grouped by person. Open to any logged-in user.
@@ -4888,7 +4899,8 @@ function handleLeads(p) {
               customer: customer,
               contact:  contact,
               product:  product,
-              amount:   String(amt == null ? '' : amt).trim()
+              amount:   String(amt == null ? '' : amt).trim(),
+              resets:   _leadResetsStr(g(C.resets), tz)
             });
           }
         }
@@ -5111,6 +5123,17 @@ function handleDeleteLead(body) {
       if (sv === slNo) { target = i; break; }
     }
     if (target < 0) return { ok: false, error: 'Lead #' + slNo + ' not found for ' + person };
+    // 30-day rule: a lead under the rule can be deleted by its salesperson only on
+    // the day it was added (to fix a mistake) — otherwise deleting it would dodge
+    // the Lost-lead deduction. An admin may delete any lead.
+    if (_lookupRole(by) !== 'admin') {
+      var dtz = Session.getScriptTimeZone() || 'Asia/Kolkata';
+      var dv = vals[target][C.date];
+      var ld = (dv instanceof Date && !isNaN(dv.getTime())) ? _fmtDate(dv, dtz, 'yyyy-MM-dd') : String(dv || '').trim().slice(0, 10);
+      var todayD = _fmtDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');
+      if (/^\d{4}-\d{2}-\d{2}$/.test(ld) && ld >= LEAD_RULE_FROM && ld < todayD)
+        return { ok: false, error: 'Leads under the 30-day rule can only be deleted on the day they were added. Ask the admin.' };
+    }
     var customer = (C.customer >= 0 && C.customer < vals[target].length) ? String(vals[target][C.customer] || '').trim() : '';
     sh.deleteRow(target + 2);
 
@@ -6138,7 +6161,7 @@ function handleLeagueSaveConfig(body) {
     // Admin-adjustable point weights. Merge any provided keys over the stored map
     // (validated against the known criteria; values rounded to whole points).
     if (body && body.points && typeof body.points === 'object') {
-      var POINT_KEYS = ['salesConv','review','happyCalling','leadConv','leadBooked','leadCompleted','teleConv','teleConvReview','followupMissed','timingPenalty','dressCode','targetWeek','overdueDelivery','pendingWon','misOpen'];
+      var POINT_KEYS = ['salesConv','review','happyCalling','leadConv','leadBooked','leadCompleted','teleConv','teleConvReview','followupMissed','timingPenalty','dressCode','targetWeek','overdueDelivery','pendingWon','misOpen','leadLost'];
       var pts = {};
       try { pts = JSON.parse(props.getProperty('LEAGUE_POINTS') || '{}') || {}; } catch (e) { pts = {}; }
       POINT_KEYS.forEach(function (k) {
@@ -7398,4 +7421,90 @@ function _timeCellStr(v, disp) {
     if (!s) return _fmtDate(v, SHOWROOM_TZ, 'hh:mm a');
   }
   return s || String(v == null ? '' : v).trim();
+}
+
+// ─── LEAD 30-DAY RULE: reset a Lost lead ──────────────────────────────────────
+// From 1 Dec 2026 every lead must convert within 30 days of being added (or of
+// its last reset). If it doesn't, the app marks it LOST and deducts league points
+// from that salesperson. A Lost lead can be reset within 7 days of going Lost —
+// that restarts its 30-day clock; after 7 days it is removed from the register
+// view (the row stays in the sheet as a record of the deduction). The lifecycle
+// itself is computed in the app (it needs the order book to see conversions);
+// the backend only records reset dates in the RESETS column.
+var LEAD_RULE_FROM        = '2026-12-01';
+var LEAD_CONVERT_DAYS     = 30;
+var LEAD_RESET_GRACE_DAYS = 7;
+
+function _isoAddDays(iso, n) {
+  var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return '';
+  var d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + n));
+  return d.getUTCFullYear() + '-' + ('0' + (d.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + d.getUTCDate()).slice(-2);
+}
+
+// Make sure a leads tab has a RESETS column (plain-text); returns the column map.
+function _ensureLeadResetsCol(sh) {
+  var C = _leadCols(sh);
+  if (C.resets >= 0) return C;
+  var lastCol = Math.max(1, sh.getLastColumn());
+  sh.getRange(1, lastCol + 1).setValue('RESETS');
+  try { sh.getRange(1, lastCol + 1).setFontWeight('bold'); } catch (e) {}
+  return _leadCols(sh);
+}
+
+// Reset a Lost lead: append today's date to its RESETS cell. A salesperson may
+// reset only their own leads, and only while the lead is Lost (its 30-day clock
+// has run out) and within the 7-day reset window. An admin may reset any time.
+function handleResetLead(body) {
+  var person = String((body && (body.salesPerson || body.person)) || '').trim().toUpperCase();
+  var slNo   = String((body && body.slNo) || '').trim();
+  var by     = String((body && (body.by || body.createdBy)) || '').trim();
+  if (!slNo) return { ok: false, error: 'Missing lead reference (SL NO).' };
+  var authErr = _leadsAuthError(by, person, 'reset');
+  if (authErr) return { ok: false, error: authErr };
+
+  var lock = LockService.getScriptLock();
+  var haveLock = false;
+  try { haveLock = lock.tryLock(15000); } catch (e) {}
+  try {
+    var sh = _leadsSheet(person, false);
+    if (!sh) return { ok: false, error: 'No leads sheet for ' + person };
+    var last = sh.getLastRow();
+    if (last < 2) return { ok: false, error: 'No leads for ' + person };
+    var C = _ensureLeadResetsCol(sh);
+    var ncol = Math.max(C.ncol, LEADS_HEADERS.length);
+    var vals = sh.getRange(2, 1, last - 1, ncol).getValues();
+    var target = -1;
+    for (var i = 0; i < vals.length; i++) {
+      var sv = (C.sl >= 0 && C.sl < vals[i].length) ? String(vals[i][C.sl]).trim() : '';
+      if (sv === slNo) { target = i; break; }
+    }
+    if (target < 0) return { ok: false, error: 'Lead #' + slNo + ' not found for ' + person };
+    var tz = Session.getScriptTimeZone() || 'Asia/Kolkata';
+    var today = _fmtDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');
+    var dv = vals[target][C.date];
+    var leadDate = (dv instanceof Date && !isNaN(dv.getTime())) ? _fmtDate(dv, tz, 'yyyy-MM-dd') : String(dv || '').trim().slice(0, 10);
+    var prev = _leadResetsStr(vals[target][C.resets], tz);
+    var list = prev ? prev.split(',') : [];
+    var start = list.length ? list[list.length - 1] : leadDate;
+    if (_lookupRole(by) !== 'admin') {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(leadDate) || leadDate < LEAD_RULE_FROM)
+        return { ok: false, error: 'This lead is not under the 30-day rule — nothing to reset.' };
+      var lostOn  = _isoAddDays(start, LEAD_CONVERT_DAYS + 1);
+      var resetBy = _isoAddDays(lostOn, LEAD_RESET_GRACE_DAYS);
+      if (today < lostOn)  return { ok: false, error: 'This lead is not Lost yet — it can be reset only after its 30 days run out.' };
+      if (today > resetBy) return { ok: false, error: 'This lead was Lost for more than 7 days and has been removed — it can no longer be reset.' };
+    }
+    if (list.indexOf(today) < 0) list.push(today);
+    var cell = sh.getRange(target + 2, C.resets + 1);
+    try { cell.setNumberFormat('@'); } catch (e) {}
+    cell.setValue(list.join(','));
+
+    _appendLog(by, '', 'RESET_LEAD', person + ' #' + slNo + ' · ' + today);
+    return { ok: true, slNo: slNo, resets: list.join(','), scriptVersion: SCRIPT_VERSION };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  } finally {
+    if (haveLock) { try { lock.releaseLock(); } catch (e) {} }
+  }
 }
