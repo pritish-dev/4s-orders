@@ -6952,7 +6952,8 @@ function _quizList(ss) {
     var startMs = _quizParse(r[4]), endMs = _quizParse(r[5]);
     return {
       id: String(r[0]).trim(), title: String(r[1] || '').trim(), desc: String(r[2] || '').trim(),
-      status: String(r[3] || 'draft').trim().toLowerCase() === 'published' ? 'published' : 'draft',
+      // draft | published | deleted (questions removed after it ended; marks kept)
+      status: (function (st) { return st === 'published' || st === 'deleted' ? st : 'draft'; })(String(r[3] || 'draft').trim().toLowerCase()),
       startAt: _quizFmt(startMs), endAt: _quizFmt(endMs), startMs: startMs, endMs: endMs,
       qCount: Number(r[6]) || 0, durationMin: Number(r[7]) || Number(r[6]) || 0,
       fy: String(r[8] || '').trim() || _quizFY(startMs),
@@ -7044,7 +7045,8 @@ function handleQuizData(p) {
     var byId = {};
     quizzes.forEach(function (q) { byId[q.id] = q; });
     var now = Date.now();
-    var visible = quizzes.filter(function (q) { return admin || q.status === 'published'; });
+    // Everyone sees published quizzes and deleted ones (their marks stay on the leaderboard).
+    var visible = quizzes.filter(function (q) { return admin || q.status !== 'draft'; });
     visible.forEach(function (q) {
       var all = results.filter(function (r) { return r.quizId === q.id && r.user === me; });
       var mine = all[all.length - 1];   // latest attempt
@@ -7058,7 +7060,7 @@ function handleQuizData(p) {
       }
       if (admin) q.questions = _quizQuestions(ss, q.id);
     });
-    var lb = results.filter(function (r) { return byId[r.quizId] && byId[r.quizId].status === 'published'; }).map(function (r) {
+    var lb = results.filter(function (r) { return byId[r.quizId] && byId[r.quizId].status !== 'draft'; }).map(function (r) {
       var done = r.status === 'SUBMITTED';
       return { quizId: r.quizId, user: r.user, name: r.name, score: done ? r.score : 0, total: r.total || byId[r.quizId].qCount,
                timeSec: done ? r.timeSec : 0, status: (r.status === 'IN PROGRESS' && now > r.deadlineMs + QUIZ_GRACE_MS) ? 'TIME UP' : r.status,
@@ -7104,6 +7106,7 @@ function handleQuizSave(body) {
       var rows = _quizRows(sh, QUIZ_HEADERS.length);
       for (var r = 0; r < rows.length; r++) if (String(rows[r][0]).trim() === id) { rowIx = r + 2; existing = rows[r]; break; }
       if (rowIx < 0) return { ok: false, error: 'Quiz not found — it may have been deleted.' };
+      if (String(existing[3] || '').trim().toLowerCase() === 'deleted') return { ok: false, error: 'This quiz was deleted — its questions are gone. Create a new quiz instead.' };
     } else {
       id = 'QZ' + _fmtDate(new Date(), _quizTz(), 'yyMMddHHmmss');
     }
@@ -7139,7 +7142,10 @@ function handleQuizSave(body) {
   finally { if (haveLock) try { lock.releaseLock(); } catch (e) {} }
 }
 
-// POST quizDelete (admin): remove a quiz, its questions and its results.
+// POST quizDelete (admin). Only a quiz that is over (or a draft) can be deleted.
+// Deleting removes its QUESTIONS only: the QUIZ row stays (status DELETED) and
+// every QUIZ RESULTS row stays, so marks remain on the leaderboard for that
+// financial year. A draft that nobody ever attempted is removed completely.
 function handleQuizDelete(body) {
   if (!_quizIsAdmin(body)) return { ok: false, error: 'Only an admin can delete a quiz.' };
   var id = String((body && body.id) || '').trim();
@@ -7149,13 +7155,27 @@ function handleQuizDelete(body) {
   try {
     var ss = _openOPS();
     if (!ss) return { ok: false, error: 'Cannot open OPS sheet' };
-    [QUIZ_TAB, QUIZ_Q_TAB, QUIZ_RES_TAB].forEach(function (name) {
-      var sh = ss.getSheetByName(name); if (!sh) return;
-      var rows = _quizRows(sh, 1);
-      for (var k = rows.length - 1; k >= 0; k--) if (String(rows[k][0]).trim() === id) sh.deleteRow(k + 2);
-    });
-    _appendLog(body.by, '', 'QUIZ_DELETE', id);
-    return { ok: true };
+    var quiz = _quizFind(ss, id);
+    if (!quiz) return { ok: false, error: 'Quiz not found.' };
+    if (quiz.status === 'deleted') return { ok: true, already: true };
+    var now = Date.now();
+    if (quiz.status === 'published' && !(quiz.endMs && now > quiz.endMs))
+      return { ok: false, error: 'This quiz is not over yet (ends ' + quiz.endAt + '). Unpublish it or wait till it ends.' };
+    var attempts = _quizResults(ss).filter(function (r) { return r.quizId === id; }).length;
+    var qsh = ss.getSheetByName(QUIZ_Q_TAB);
+    if (qsh) {
+      var qrows = _quizRows(qsh, 1);
+      for (var k = qrows.length - 1; k >= 0; k--) if (String(qrows[k][0]).trim() === id) qsh.deleteRow(k + 2);
+    }
+    var sh = ss.getSheetByName(QUIZ_TAB);
+    var rows = _quizRows(sh, 1);
+    for (var r = rows.length - 1; r >= 0; r--) {
+      if (String(rows[r][0]).trim() !== id) continue;
+      if (attempts) sh.getRange(r + 2, 4).setValue('deleted');   // keep the row: title, FY, total for the marks
+      else sh.deleteRow(r + 2);
+    }
+    _appendLog(body.by, '', 'QUIZ_DELETE', id + (attempts ? ' (questions only; ' + attempts + ' result rows kept)' : ' (no attempts)'));
+    return { ok: true, keptResults: attempts };
   } catch (e) { return { ok: false, error: e.message }; }
   finally { if (haveLock) try { lock.releaseLock(); } catch (e) {} }
 }
@@ -7170,7 +7190,8 @@ function _quizFinished(ss, quiz, res) {
   var qs = _quizQuestions(ss, quiz.id);
   var rv = _quizReview(qs, res.status === 'SUBMITTED' ? _quizParseAnswers(res.answers) : {});
   return { ok: true, done: true, status: res.status, score: res.status === 'SUBMITTED' ? res.score : 0,
-           total: qs.length, timeSec: res.timeSec, review: rv.review, title: quiz.title };
+           total: qs.length || res.total, timeSec: res.timeSec, review: rv.review, title: quiz.title,
+           attempt: res.attempt || 1, deleted: quiz.status === 'deleted' };
 }
 
 // POST quizStart: begin (or resume) my attempt. Returns the questions without
@@ -7185,9 +7206,13 @@ function handleQuizStart(body) {
     var ss = _openOPS();
     if (!ss) return { ok: false, error: 'Cannot open OPS sheet' };
     var quiz = _quizFind(ss, id);
-    if (!quiz || quiz.status !== 'published') return { ok: false, error: 'This quiz is not available.' };
+    if (!quiz || quiz.status === 'draft') return { ok: false, error: 'This quiz is not available.' };
     var now = Date.now();
     var res = _quizMyResult(ss, id, me);
+    if (quiz.status === 'deleted') {   // over and its questions removed — only my result can be viewed
+      if (res && res.status !== 'IN PROGRESS') return _quizFinished(ss, quiz, res);
+      return { ok: false, error: 'This quiz is over.' };
+    }
     var rsh = _quizSheet(ss, QUIZ_RES_TAB, QUIZ_RES_HEADERS);
     if (res) {
       if (res.status === 'IN PROGRESS' && now > res.deadlineMs + QUIZ_GRACE_MS) {
@@ -7252,7 +7277,7 @@ function handleQuizSubmit(body) {
     var pct = qs.length ? Math.round(rv.score * 1000 / qs.length) / 10 : 0;
     rsh.getRange(res.row, 7, 1, 7).setValues([[_quizFmtSec(now), timeSec, rv.score, qs.length, pct, 'SUBMITTED', ansStr]]);
     return { ok: true, done: true, status: 'SUBMITTED', score: rv.score, total: qs.length, timeSec: timeSec,
-             review: rv.review, title: quiz.title };
+             review: rv.review, title: quiz.title, attempt: res.attempt || 1 };
   } catch (e) { return { ok: false, error: e.message }; }
   finally { if (haveLock) try { lock.releaseLock(); } catch (e) {} }
 }
