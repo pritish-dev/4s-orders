@@ -7832,7 +7832,231 @@ function GoldenCustomersScreen({ctx}){
 //
 // Question bank: Grand Wedding Offer (scheme code WED2026). Answering all of
 // these covers the complete scheme. ans = index of the correct option (0-3).
+// Newest scheme first — it is the default bank in the quiz editor.
 const QUIZ_BANKS = [
+  { key:'xmas26', title:'Christmas Bonanza — XMAS26', desc:'HF, HS & Mattress consumer schemes, channel partner schemes, exchange, EMI and rules of the Christmas Bonanza Offer.', questions:[
+    // ── HF / HS consumer scheme: basics ──
+    { q:'What is the scheme code to be used for the Christmas Bonanza Offer (HF, HS and Mattress)?',
+      opts:['XMAS26','WED2026','XMAS2026','CB26'], ans:0,
+      exp:'All Christmas Bonanza orders (HF / HS consumer, Mattress, and the channel partner schemes) use the scheme code “XMAS26”.' },
+    { q:'What is the period of the HF / HS and Mattress CONSUMER scheme?',
+      opts:['18.12.2026 to 31.12.2026','18.12.2026 to 03.01.2027','18.12.2026 to 04.01.2027','15.12.2026 to 03.01.2027'], ans:1,
+      exp:'The consumer schemes run from 18.12.2026 to 03.01.2027 (or till stock lasts, whichever is earlier). The channel partner schemes run one day longer, till 04.01.2027.' },
+    { q:'What is the maximum assured discount a customer can get on Home Furniture (HF) under the Christmas Bonanza consumer scheme?',
+      opts:['20%','18%','25%','30%'], ans:2,
+      exp:'HF Slab 8 (CPL + GST ≥ ₹6,00,000) gives 25% — hence “Get Upto 25% Discount”.' },
+    { q:'On which channels is the HF / HS Christmas Bonanza consumer scheme applicable?',
+      opts:['Only COCO stores','COCO / Franchisee / Dealer / Distributor','Only Franchisee and Dealer','Only online'], ans:1,
+      exp:'The consumer scheme is applicable across COCO / Franchisee / Dealer / Distributor.' },
+    { q:'The slab values in the Christmas Bonanza scheme are based on which price?',
+      opts:['MRP','WPL','CPL + GST','Basic price without GST'], ans:2,
+      exp:'All HF, HS and Kreation X3 consumer slabs are on CPL + GST value.' },
+
+    // ── HF slabs ──
+    { q:'A customer buys HF products worth ₹25,000 (CPL + GST) in total. What HF discount applies?',
+      opts:['6%','8%','10%','No discount'], ans:1,
+      exp:'HF Slab 1: up to ₹29,999 → 8%.' },
+    { q:'What is the HF discount for a purchase value of ₹30,000 to ₹79,999?',
+      opts:['8%','10%','12%','14%'], ans:1,
+      exp:'HF Slab 2: ₹30,000 – ₹79,999 → 10%.' },
+    { q:'What is the HF discount for a purchase value of ₹80,000 to ₹99,999?',
+      opts:['10%','12%','14%','16%'], ans:1,
+      exp:'HF Slab 3: ₹80,000 – ₹99,999 → 12%.' },
+    { q:'A customer’s total purchase value is ₹1,25,000. Which HF slab and discount apply?',
+      opts:['Slab 3 — 12%','Slab 4 — 14%','Slab 5 — 16%','Slab 4 — 16%'], ans:1,
+      exp:'HF Slab 4: ₹1,00,000 – ₹1,49,999 → 14%.' },
+    { q:'What is the HF discount for a purchase value of ₹1,50,000 to ₹2,49,999?',
+      opts:['14%','16%','18%','20%'], ans:1,
+      exp:'HF Slab 5: ₹1,50,000 – ₹2,49,999 → 16%.' },
+    { q:'A customer’s total purchase value is ₹3,20,000. What HF discount applies?',
+      opts:['16%','18%','20%','25%'], ans:1,
+      exp:'HF Slab 6: ₹2,50,000 – ₹3,99,999 → 18%.' },
+    { q:'What is the HF discount for a purchase value of ₹4,00,000 to ₹5,99,999?',
+      opts:['18%','20%','22%','25%'], ans:1,
+      exp:'HF Slab 7: ₹4,00,000 – ₹5,99,999 → 20%.' },
+    { q:'From what purchase value does a customer get 25% on HF?',
+      opts:['₹4,00,000','₹5,00,000','₹6,00,000 and above','₹8,50,000 and above'], ans:2,
+      exp:'HF Slab 8: ≥ ₹6,00,000 → 25%.' },
+    { q:'How many slabs are there in the HF consumer scheme?',
+      opts:['3','6','8','10'], ans:2,
+      exp:'HF has 8 slabs: 8%, 10%, 12%, 14%, 16%, 18%, 20% and 25%.' },
+
+    // ── HF slab is decided on HF + HS + Mattress value ──
+    { q:'How is the HF slab decided?',
+      opts:['On the value of HF products only','On the total value of HF + HS + Mattress purchased','On the value of the single costliest item','On HF + HS value only (mattress excluded)'], ans:1,
+      exp:'The HF slab is arrived at from the total value of products purchased under Home Furniture, Home Storage and Mattress. Each scheme is still applied standalone.' },
+    { q:'A customer buys HF worth ₹1,20,000, HS worth ₹50,000 and a mattress worth ₹40,000 (total ₹2,10,000). What discount applies on the HF products?',
+      opts:['14% (HF value ₹1,20,000 alone)','16% (total ₹2,10,000 falls in HF Slab 5)','18%','25%'], ans:1,
+      exp:'HF slab = total of HF + HS + Mattress = ₹2,10,000 → Slab 5 → 16% on the HF products. HS and Mattress still get their own standalone scheme discounts.' },
+    { q:'Which statement about the HS and Mattress schemes is correct?',
+      opts:['They are merged into the HF discount','They are standalone schemes with their own slab-wise discounts','HS and Mattress get the same % as HF','They are not part of Christmas Bonanza'], ans:1,
+      exp:'The HS & Mattress schemes are standalone, slab-wise schemes. Only the HF slab uses the combined HF + HS + Mattress value.' },
+
+    // ── HS & Kreation X3 ──
+    { q:'What are the Home Storage (HS) consumer slab discounts?',
+      opts:['Up to ₹39,999 — 6% · ₹40,000–79,999 — 7% · ≥ ₹80,000 — 8%','Up to ₹29,999 — 8% · ₹30,000–79,999 — 10% · ≥ ₹80,000 — 12%','Flat 8% on all HS','Up to ₹39,999 — 4% · ₹40,000–79,999 — 6% · ≥ ₹80,000 — 8%'], ans:0,
+      exp:'HS Slab 1: up to ₹39,999 → 6%; Slab 2: ₹40,000–₹79,999 → 7%; Slab 3: ≥ ₹80,000 → 8%.' },
+    { q:'A customer buys HS products worth ₹60,000. What HS discount applies?',
+      opts:['6%','7%','8%','10%'], ans:1,
+      exp:'₹60,000 is in HS Slab 2 (₹40,000 – ₹79,999) → 7%.' },
+    { q:'What is the maximum HS (non-Kreation) consumer discount?',
+      opts:['7%','8%','10%','12%'], ans:1,
+      exp:'HS Slab 3 (≥ ₹80,000) → 8% is the highest regular HS discount. Kreation X3 has its own higher slabs.' },
+    { q:'What discount applies on Kreation X3 worth ₹1,80,000?',
+      opts:['8%','10%','12%','14%'], ans:1,
+      exp:'Kreation X3 ≤ ₹2 lacs → 10%; above ₹2 lacs → 12%.' },
+    { q:'What discount applies on Kreation X3 worth more than ₹2 lacs?',
+      opts:['10%','12%','16%','8%'], ans:1,
+      exp:'Kreation X3 > ₹2 lacs → 12%.' },
+    { q:'A customer buys Storwel Neo worth ₹90,000. What HS discount applies?',
+      opts:['8% (HS Slab 3)','7% (HS Slab 2)','6% — Storwel Aura / Neo, Neolite & Storease are always in HS Slab 1','10%'], ans:2,
+      exp:'HS distribution range (Storwel Aura, Storwel Neo, Neolite and Storease) is by default considered only under HS Slab 1 → 6%, whatever the value.' },
+    { q:'Which products are always treated as HS Slab 1 (6%) regardless of value?',
+      opts:['Kreation X3','Storwel Aura, Storwel Neo, Neolite and Storease','All wardrobes','Slimline range'], ans:1,
+      exp:'The HS distribution range — Storwel Aura, Storwel Neo, Neolite and Storease — stays in Slab 1 by default.' },
+
+    // ── Exchange (HF / HS) ──
+    { q:'What additional benefit does the Exchange offer give with the HF / HS consumer scheme (where allowed)?',
+      opts:['HF 2% and HS 1% extra','HF 5% and HS 5% extra','HF 1% and HS 2% extra','HF 2% and HS 2% extra'], ans:0,
+      exp:'Exchange gives an additional HF – 2% and HS – 1% where it can be clubbed.' },
+    { q:'Up to which slabs can the Exchange additional discount be clubbed?',
+      opts:['All slabs of HF, HS and Kreation','Up to HF Slab 4, HS Slab 1 and Kreation Slab 1','Up to HF Slab 8 only','Up to HF Slab 2 and HS Slab 3'], ans:1,
+      exp:'Exchange (with additional benefit) can be clubbed up to Slab 4 in HF, Slab 1 in HS and Slab 1 in Kreation.' },
+    { q:'A customer is in HF Slab 3 (12%) and also gives an old item in exchange. What total HF discount do they get?',
+      opts:['12%','13%','14%','17%'], ans:2,
+      exp:'Slab 3 is within the Slab 4 limit, so exchange adds 2% on HF: 12% + 2% = 14%.' },
+    { q:'A customer is in HF Slab 6 (18%) and wants to exchange an old item. What do they get?',
+      opts:['18% + 2% = 20%','18% + 5% = 23%','18%, with free pick-up and disposal of the old item — no extra discount','No scheme discount at all'], ans:2,
+      exp:'Beyond HF Slab 4, exchange is only a facility for free pick-up and disposal of the old item. No additional discount is given for the exchange.' },
+
+    // ── EMI, exclusions, rules ──
+    { q:'From what value are EMI and No Cost EMI available under the HF / HS scheme?',
+      opts:['₹10,000','₹20,000','₹30,000 onwards','₹50,000 onwards'], ans:2,
+      exp:'EMI and NCEMI are applicable from ₹30,000 onwards under this scheme.' },
+    { q:'On which products is the HF / HS Christmas Bonanza consumer scheme NOT valid?',
+      opts:['Beds and wardrobes','B2B, Modular Kitchen, SSD and accessories','Kreation X3','Sofas and dining'], ans:1,
+      exp:'The scheme is not valid on B2B, Modular Kitchen, SSD and accessories products.' },
+    { q:'Can the Christmas Bonanza consumer scheme be clubbed with other prevailing promotions or offers?',
+      opts:['Yes, with any offer','No — it cannot be clubbed with other promotions (the Exchange offer works only as per its slab rules)','Yes, but only with bank offers','Yes, up to 30% total'], ans:1,
+      exp:'The scheme cannot be clubbed with any other prevailing promotion or offer. Exchange is part of the scheme and follows the slab limits.' },
+    { q:'A customer booked a purchase order before 18.12.2026 and now wants to cancel and rebook it under XMAS26. Is that allowed?',
+      opts:['Yes, anytime during the scheme','No — cancellation and rebooking of existing / pre-scheme orders is not accepted','Yes, with manager approval','Yes, if the advance is more than 50%'], ans:1,
+      exp:'No cancellation and rebooking of any purchase order raised before the scheme start is accepted.' },
+    { q:'When does the consumer scheme close?',
+      opts:['Strictly on 03.01.2027','On 03.01.2027 or when stock of the eligible products is sold out, whichever is earlier (the company may extend it)','On 31.12.2026','When the store target is met'], ans:1,
+      exp:'Closing Date = the earlier of 03.01.2027 or the stock being sold out. The company may extend it at its sole discretion.' },
+    { q:'Can a product bought under the scheme be exchanged for cash?',
+      opts:['Yes, within 7 days','No — it may be exchanged only for other products of the Company','Yes, at 50% value','Only for HS products'], ans:1,
+      exp:'Eligible products may be exchanged only for other Company products, never for cash.' },
+
+    // ── Mattress consumer scheme ──
+    { q:'What is the maximum discount on mattresses in the Christmas Bonanza consumer scheme (without exchange)?',
+      opts:['12%','15%','20%','25%'], ans:2,
+      exp:'Super Slab mattresses get 20% — “Upto 20% Off” on mattresses.' },
+    { q:'Which mattresses are in the Super Slab (20%)?',
+      opts:['Reborn, Mist Pro, Space Edge LX, Ogma, Expressiv','Superlatx, Orthomatic Plus NX, Sleep Renew','Spinemax Memory, Superbond NX, Melody','Ace Pro, Zen Ultra, Breeze Neo, Nutrend'], ans:0,
+      exp:'Super Slab (20%): Reborn, Mist Pro, Space Edge LX, Ogma and Expressiv.' },
+    { q:'What consumer discount applies on an Ogma mattress?',
+      opts:['10%','12%','20%','25%'], ans:2,
+      exp:'Ogma is in the Super Slab → 20%.' },
+    { q:'What consumer discount applies on Sleep Renew, Superlatx or Orthomatic Plus NX?',
+      opts:['10%','12%','15%','20%'], ans:1,
+      exp:'These are Mattress Slab 1 models → 12% (also includes Snugly Lux, Accupadic, Ortho Plus, Posture Plus, Springomatic series, etc.).' },
+    { q:'What consumer discount applies on Spinemax Memory, Superbond NX, Melody, Neofeel or Dual Delite?',
+      opts:['8%','10%','12%','20%'], ans:1,
+      exp:'These are Mattress Slab 2 models → 10% (also Superb Coir and the Vertebro Coir Hyrise range).' },
+    { q:'What consumer discount applies on Ace Pro, Zen Ultra, Breeze Neo, Nutrend and regional mattresses?',
+      opts:['6%','8%','10%','12%'], ans:2,
+      exp:'These are Mattress Slab 3 models → 10% (Slab 2 and Slab 3 both get 10%).' },
+    { q:'Which mattresses must NOT be sold from COCO / Franchisee stores in this scheme?',
+      opts:['Reborn, Ogma, Mist Pro','Swing, Hero, Echo, Insignia, Sleepcot, Zen, Atom, Snow White','Sleep Renew, Superlatx','Ace Pro, Breeze Neo, Nutrend'], ans:1,
+      exp:'Swing, Hero, Echo, Insignia, Sleepcot, Zen, Atom and Snow White are NOT to be sold from COCO / Franchisee in this scheme.' },
+    { q:'How is the Fresca mattress range sold to consumers in this period?',
+      opts:['At 20% off','At 10% off','It is not part of the consumer scheme — sold at MOP (CPL + GST)','At 12% off'], ans:2,
+      exp:'Fresca is not part of the Mattress consumer scheme and must be sold at MOP (CPL + GST).' },
+    { q:'A customer buys a Reborn mattress and also gives an old mattress in exchange. What total discount do they get?',
+      opts:['20%','22%','25%','30%'], ans:2,
+      exp:'On mattresses, Exchange can be clubbed in ALL slabs and adds 5% to the slab discount: 20% + 5% = 25%.' },
+    { q:'A customer buys a Sleep Renew mattress (Slab 1) with exchange. What total discount do they get?',
+      opts:['12%','14%','17%','20%'], ans:2,
+      exp:'Slab 1 is 12%, and exchange adds 5% in every mattress slab: 12% + 5% = 17%.' },
+    { q:'How does the Exchange offer work on mattresses?',
+      opts:['Only up to Slab 1','It can be clubbed in all mattress slabs with an additional 5% discount','Only free pick-up, no discount','Additional 2% on all slabs'], ans:1,
+      exp:'Mattress exchange can be clubbed in all slabs and gives an additional 5% on top of the slab discount.' },
+    { q:'On what are mattress scheme discounts calculated?',
+      opts:['On the price including GST','On the basic price only — not on taxes','On MRP','On WPL'], ans:1,
+      exp:'All mattress discounts are calculated on basic prices only. The discount does not apply on taxes.' },
+    { q:'Which mattress purchases are NOT eligible for the consumer scheme?',
+      opts:['Individual purchases','Bulk or institutional purchases','Purchases on EMI','Purchases with exchange'], ans:1,
+      exp:'The mattress offer is valid on individual purchases, not on bulk or institutional purchases.' },
+    { q:'In the mattress scheme, what does “purchase” mean?',
+      opts:['Delivery of the mattress','Order booking by the customer with an advance','Full payment only','Invoice generation'], ans:1,
+      exp:'Purchase implies order booking by the customer with an advance during the scheme period.' },
+    { q:'What consumer discount applies on Cushions, Candyfloss and Marshmallow / Marshmallow Wedge pillows (sold separately, not with mattress booking)?',
+      opts:['10%','15%','20%','25%'], ans:2,
+      exp:'Consumer accessories: Cushions, Candyfloss, Marshmallow, Marshmallow Wedge → 20%; Apollo, Wonder, Fresh, Sentinel, Neckfine Visco+ → 15%; Nixy, Neon → 10%.' },
+    { q:'What consumer discount applies on Apollo, Wonder, Fresh and Sentinel pillows?',
+      opts:['10%','15%','20%','12%'], ans:1,
+      exp:'Apollo, Wonder, Fresh and Sentinel → 15% under the consumer accessories scheme.' },
+    { q:'What consumer discount applies on Nixy and Neon pillows?',
+      opts:['10%','15%','20%','5%'], ans:0,
+      exp:'Nixy and Neon → 10% under the consumer accessories scheme.' },
+
+    // ── HS / HF channel partner scheme ──
+    { q:'What is the period of the Christmas Bonanza CHANNEL PARTNER schemes (HS / HF and Mattress)?',
+      opts:['18.12.2026 to 03.01.2027','18.12.2026 to 04.01.2027','18.12.2026 to 31.12.2026','01.12.2026 to 04.01.2027'], ans:1,
+      exp:'Channel partner schemes run from 18.12.2026 to 04.01.2027 — one day longer than the consumer scheme.' },
+    { q:'What scheme line discount does the channel partner get on HS (including Kreation X3) and HF?',
+      opts:['HS 4% · HF 6%','HS 6% · HF 4%','HS 2% · HF 4%','HS 4% · HF 8%'], ans:0,
+      exp:'Channel partner line discount: HS including Kreation X3 → 4%; HF → 6%. It is over and above (excluding) the standard discount.' },
+    { q:'How is the HS / HF channel partner line discount applied?',
+      opts:['Entered manually on each order','Automated in the system — not to be entered manually','Given as a cheque after billing','Only on request to HO'], ans:1,
+      exp:'HS / HF line discounts are automated in the system and must not be entered manually. (Mattress channel partner discounts, in contrast, are entered manually.)' },
+    { q:'The HS / HF channel partner scheme is given on what?',
+      opts:['On invoicing','On order booking','On delivery','On payment collection'], ans:1,
+      exp:'The channel partner scheme is on order booking, and all orders must be booked with scheme code XMAS26.' },
+    { q:'A franchisee passes 25% HF discount to a customer whose invoice value is over ₹6 lacs. What reimbursement can the franchisee claim on the basic invoice amount?',
+      opts:['6%','8%','11%','25%'], ans:2,
+      exp:'WD / Franchisee reimbursement: 1%, 2%, 4%, 6%, 11% over ₹1L, ₹1.5L, ₹2.5L, ₹4L and ₹6L, against HF discounts passed of 14%, 16%, 18%, 20% and 25% respectively.' },
+    { q:'A franchisee passes 18% HF discount on an invoice over ₹2.5 lacs. What reimbursement applies?',
+      opts:['2%','4%','6%','18%'], ans:1,
+      exp:'Over ₹2.5L with 18% passed → 4% reimbursement on the basic invoice amount.' },
+    { q:'What is mandatory to claim the HF reimbursement from the company?',
+      opts:['Customer’s photo','Submission of the GST invoice','Customer’s PAN card','Nothing'], ans:1,
+      exp:'Submission of the GST invoice is mandatory, and claims are reimbursed after proper audit by the branch sales team and HO.' },
+    { q:'For a reimbursement claim, how many invoices are accepted, and what if multiple invoices are needed?',
+      opts:['Any number, no audit','A single invoice per claim; multiple invoices need a branch sales team audit and photos of the furniture installed at site','Only two invoices','Multiple invoices are never allowed'], ans:1,
+      exp:'One invoice per claim. If multiple invoices are needed, the branch sales team audits them and installation photos are taken at site — tell the customer upfront before delivery.' },
+    { q:'Which offer can be clubbed with the HS / HF channel partner scheme?',
+      opts:['Any other scheme','Only the Exchange offer','Institutional discount','None, not even exchange'], ans:1,
+      exp:'No other scheme can be clubbed with the channel partner scheme except the Exchange offer. It cannot be used for institutional orders.' },
+    { q:'What can happen if a channel partner delays payments without authorization?',
+      opts:['Nothing','The scheme discount may be removed','Only a warning','Interest is charged'], ans:1,
+      exp:'Company payment policies must be followed. Any unauthorized delay in payment may lead to removal of the discount.' },
+
+    // ── Mattress channel partner scheme ──
+    { q:'What additional discount on WPL does a dealer / franchisee get for a single mattress order booking of ₹5,00,000 and above?',
+      opts:['3%','4%','5%','7%'], ans:3,
+      exp:'Mattress channel partner slabs (WPL value in a single order): ≥ ₹5L → 7%; ₹3L–4,99,999 → 5%; ₹1L–2,99,999 → 4%; up to ₹99,999 → 3%.' },
+    { q:'A mattress order booking of ₹3,50,000 (WPL) gives the channel partner what additional discount?',
+      opts:['3%','4%','5%','7%'], ans:2,
+      exp:'₹3,00,000 – ₹4,99,999 WPL → 5% additional discount on WPL.' },
+    { q:'What is the NPI mattress scheme discount for channel partners (e.g. Mist Pro, Space Edge LX, Springomatic, Ace Pro, Dual Delite)?',
+      opts:['5%','7%','10%','20%'], ans:2,
+      exp:'NPI mattresses (Mist Pro, Orthomatic Care PT, Space Edge LX, Springomatic, Spinemax Memory, Ortho Plus NX, Orthomatic Deluxe NX, Snugly LX, Ace Pro, Dual Delite, Superb Coir and NPIs launched during the period) → 10%. They are also counted in the OB value for slab achievement.' },
+    { q:'How is the mattress channel partner slab benefit given to a Franchisee?',
+      opts:['As an instant line discount','On OB as per slab achieved, disbursed as ATD after billing; the total OB value of the offer period counts for the slab','As cash at the end of the month','As free mattresses'], ans:1,
+      exp:'For Franchisees, the offer is given on OB as per the slab achieved and disbursed as ATD after billing. Total OB in the offer period is considered.' },
+    { q:'Is the Fresca mattress range covered under the mattress CHANNEL PARTNER slab scheme?',
+      opts:['Yes, Fresca is included in the channel partner slabs','No, never','Only above ₹5 lacs','Only for COCO'], ans:0,
+      exp:'Fresca is included in the channel partner slab list, but it is NOT part of the consumer scheme (consumers buy it at MOP).' },
+    { q:'Which orders are considered for the mattress channel partner scheme?',
+      opts:['Pending orders already in the system','Fresh order bookings between 18.12.2026 and 04.01.2027','Cancelled and rebooked orders','Institutional orders'], ans:1,
+      exp:'Only fresh order bookings in the scheme period count. Pending orders in the system, cancel-and-rebook and institutional orders are not considered.' },
+    { q:'For channel partners, what discount applies on Apollo, Wonder, Fresh and Sentinel pillows booked separately?',
+      opts:['15%','20%','10%','25%'], ans:1,
+      exp:'Channel partner accessories: Apollo, Wonder, Fresh, Sentinel, Cushions, Candyfloss, Marshmallow, Marshmallow Wedge → 20%; Nixy, Neon, Neckfine Visco+ → 15%.' },
+  ]},
   { key:'wed2026', title:'Grand Wedding Offer — WED2026', desc:'Test your understanding of the Grand Wedding Offer: slabs, criteria, discounts, gifts and rules.', questions:[
     { q:'In the Grand Wedding Offer, the slab discount (7% / 9% / 11% / 13% / 15% / 20%) is applicable on which products?',
       opts:['HF, HS and Mattress products','Only HF products','Only HS products','Only Mattress products'], ans:1,
@@ -8358,16 +8582,31 @@ function _quizShuffle(x) {
   return { q:x.q, opts:order.map(k => x.opts[k]), ans:order.indexOf(x.ans), exp:x.exp||'' };
 }
 function QuizEditor({quiz, header, onBack, onSaved, showToast}) {
-  const bank = QUIZ_BANKS[0];
   const toLocal = v => String(v||'').replace(' ', 'T').slice(0,16);
-  // Questions in the editor: the quiz's saved questions first (exactly as saved,
-  // in their order), then the rest of the bank.
   const savedQs = (quiz && quiz.questions) || [];
-  const [pool, setPool] = useState(() => {
-    const base = savedQs.map(x => ({ q:x.q, opts:x.opts.slice(), ans:x.ans, exp:x.exp||'', saved:true, custom:!bank.questions.some(b => b.q === x.q) }));
-    bank.questions.forEach(x => { if (!base.some(b => b.q === x.q)) base.push({ ...x }); });
-    return base;
+  // Which question bank (scheme) to pick from. Editing a quiz opens the bank its
+  // questions came from; a new quiz opens the newest scheme.
+  const [bankKey, setBankKey] = useState(() => {
+    const hit = QUIZ_BANKS.find(b => savedQs.some(x => b.questions.some(y => y.q === x.q)));
+    return (hit || QUIZ_BANKS[0]).key;
   });
+  const bank = QUIZ_BANKS.find(b => b.key === bankKey) || QUIZ_BANKS[0];
+  const [customQs, setCustomQs] = useState([]);
+  // Questions in the editor: the quiz's saved questions first (exactly as saved,
+  // in their order), then the rest of the chosen bank, then any added here.
+  const pool = React.useMemo(() => {
+    const allBank = q => QUIZ_BANKS.some(b => b.questions.some(y => y.q === q));
+    const base = savedQs.map(x => ({ q:x.q, opts:x.opts.slice(), ans:x.ans, exp:x.exp||'', saved:true, custom:!allBank(x.q) }));
+    bank.questions.concat(customQs).forEach(x => { if (!base.some(b => b.q === x.q)) base.push({ ...x }); });
+    return base;
+  }, [bankKey, customQs]);
+  function pickBank(k) {
+    const nb = QUIZ_BANKS.find(b => b.key === k); if (!nb || k === bankKey) return;
+    // A new quiz takes the scheme's title / description unless they were typed in.
+    if (!quiz && title === bank.title) setTitle(nb.title);
+    if (!quiz && desc === bank.desc) setDesc(nb.desc);
+    setBankKey(k);
+  }
   const [picked, setPicked] = useState(() => new Set(quiz ? (quiz.questions||[]).map(x => x.q) : []));
   const [title, setTitle] = useState(quiz ? quiz.title : bank.title);
   const [desc, setDesc] = useState(quiz ? quiz.desc : bank.desc);
@@ -8409,11 +8648,19 @@ function QuizEditor({quiz, header, onBack, onSaved, showToast}) {
             <div><div style={lbl}>START DATE & TIME</div><input type="datetime-local" value={startAt} onChange={e=>setStartAt(e.target.value)} style={{...inp,fontSize:13}}/></div>
             <div><div style={lbl}>END DATE & TIME</div><input type="datetime-local" value={endAt} onChange={e=>setEndAt(e.target.value)} style={{...inp,fontSize:13}}/></div>
           </div>
+          <div style={lbl}>QUESTION BANK (SCHEME)</div>
+          <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
+            {QUIZ_BANKS.map(b => { const on = b.key === bankKey; return (
+              <button key={b.key} onClick={() => pickBank(b.key)} style={{padding:'7px 12px',borderRadius:99,border:`1.5px solid ${on?'#6d28d9':T.line2}`,background:on?'#6d28d9':'#fff',color:on?'#fff':T.ink2,fontSize:12,fontWeight:800,cursor:'pointer'}}>
+                {b.title} <span style={{opacity:.75,fontFamily:T.mono,fontSize:10}}>{b.questions.length}</span>
+              </button>
+            ); })}
+          </div>
           <div style={{marginTop:12,padding:'10px 12px',background:'#ede9fe',border:'1px solid #c4b5fd',borderRadius:8,fontSize:13,color:'#4c1d95',fontWeight:700}}>
             {chosen.length} question{chosen.length===1?'':'s'} selected → <b>{chosen.length} minute{chosen.length===1?'':'s'}</b> to finish (1 min per question, for the whole quiz)
           </div>
           <div style={{display:'flex',alignItems:'center',gap:8,margin:'14px 0 6px'}}>
-            <div style={{flex:1,fontSize:10,fontWeight:800,color:T.ink4,letterSpacing:.8}}>QUESTIONS · {bank.title.toUpperCase()}</div>
+            <div style={{flex:1,fontSize:10,fontWeight:800,color:T.ink4,letterSpacing:.8}}>QUESTIONS · {bank.title.toUpperCase()} · {pool.length}</div>
             <button onClick={() => setPicked(new Set(pool.map(x=>x.q)))} style={mBtn()}>All</button>
             <button onClick={() => setPicked(new Set())} style={mBtn()}>None</button>
           </div>
@@ -8450,7 +8697,7 @@ function QuizEditor({quiz, header, onBack, onSaved, showToast}) {
                 if (!adding.q.trim() || adding.opts.some(o=>!o.trim())) { showToast('Fill the question and all 4 options','warn'); return; }
                 if (pool.some(p=>p.q===adding.q.trim())) { showToast('That question is already in the list','warn'); return; }
                 const nq = { q:adding.q.trim(), opts:adding.opts.map(o=>o.trim()), ans:adding.ans, exp:adding.exp.trim(), custom:true };
-                setPool(p => p.concat([nq])); setPicked(s => new Set([...s, nq.q])); setAdding(null);
+                setCustomQs(p => p.concat([nq])); setPicked(s => new Set([...s, nq.q])); setAdding(null);
               }} style={{...mBtn('#4c1d95','#fff'), flex:1, height:38}}>Add question</button>
             </div>
           </div>}
