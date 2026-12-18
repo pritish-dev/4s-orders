@@ -31,7 +31,7 @@ var OPS_SHEET_ID    = '12RtOVqlOicoGlF2oLRBv3wB9eeludiz08AFKbhPcNqs';
 // CRM spreadsheet ("B2C FRANCHISE APP ORDER DETAILS 26-27") — one row per ordered item
 var CRM_SHEET_ID    = '1wFpK-WokcZB6k1vzG7B6JO5TdGHrUwdgvVm_-UQse54';
 var CRM_TAB_NAME    = 'B2C FRANCHISE APP ORDER DETAILS 26-27';
-var SCRIPT_VERSION  = 'v98';   // bump this whenever you redeploy
+var SCRIPT_VERSION  = 'v99';   // bump this whenever you redeploy
 // MIS_Daily tab (in the OPS sheet) — Godrej MIS committed-stock feed, imported by
 // the CRM dashboard (godrej-crm-streamlit) from the daily Godrej MIS e-mail.
 // Keyed by SO_NO (= the order's WON / Godrej SO number).
@@ -7424,14 +7424,15 @@ function _timeCellStr(v, disp) {
 }
 
 // ─── LEAD 30-DAY RULE: reset a Lost lead ──────────────────────────────────────
-// From 1 Dec 2026 every lead must convert within 30 days of being added (or of
-// its last reset). If it doesn't, the app marks it LOST and deducts league points
-// from that salesperson. A Lost lead can be reset within 7 days of going Lost —
+// Every lead must convert within 30 days of being added (or of its last reset).
+// If it doesn't, the app marks it LOST; for leads added from 1 Dec 2026
+// (LEAD_RULE_FROM) it also deducts league points from that salesperson. A Lost lead can be reset within 7 days of going Lost —
 // that restarts its 30-day clock; after 7 days it is removed from the register
 // view (the row stays in the sheet as a record of the deduction). The lifecycle
 // itself is computed in the app (it needs the order book to see conversions);
 // the backend only records reset dates in the RESETS column.
-var LEAD_RULE_FROM        = '2026-12-01';
+var LEAD_RULE_FROM        = '2026-12-01';   // points deducted only for leads added from here
+var LEAD_LOST_MARK_FROM   = '2026-12-18';   // rule went live: earliest start of a 7-day reset window
 var LEAD_CONVERT_DAYS     = 30;
 var LEAD_RESET_GRACE_DAYS = 7;
 
@@ -7488,10 +7489,10 @@ function handleResetLead(body) {
     var list = prev ? prev.split(',') : [];
     var start = list.length ? list[list.length - 1] : leadDate;
     if (_lookupRole(by) !== 'admin') {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(leadDate) || leadDate < LEAD_RULE_FROM)
-        return { ok: false, error: 'This lead is not under the 30-day rule — nothing to reset.' };
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(leadDate))
+        return { ok: false, error: 'This lead has no date — nothing to reset.' };
       var lostOn  = _isoAddDays(start, LEAD_CONVERT_DAYS + 1);
-      var resetBy = _isoAddDays(lostOn, LEAD_RESET_GRACE_DAYS);
+      var resetBy = _isoAddDays(lostOn > LEAD_LOST_MARK_FROM ? lostOn : LEAD_LOST_MARK_FROM, LEAD_RESET_GRACE_DAYS);
       if (today < lostOn)  return { ok: false, error: 'This lead is not Lost yet — it can be reset only after its 30 days run out.' };
       if (today > resetBy) return { ok: false, error: 'This lead was Lost for more than 7 days and has been removed — it can no longer be reset.' };
     }
