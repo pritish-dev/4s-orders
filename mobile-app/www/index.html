@@ -695,24 +695,25 @@ function itemMrpIncl(it) {
 // Q3'26 scheme tag for a price item: [label, tone] or null.
 function itemSchemeTag(it) {
   if (!it) return null;
-  if (it.q3flag === 'coco_blocked') return ['NOT FROM COCO · Q3', 'bad'];
+  const S = consumerScheme(), og = S.gifts.length ? ' OR GIFT' : '';
+  if (it.q3flag === 'coco_blocked') return ['NOT FROM COCO · ' + S.tag, 'bad'];
   if (it.q3flag === 'mop_only')     return ['MOP ONLY · NO SCHEME', 'warn'];
-  if (it.matSlab) return ['Q3 ' + it.matSlab.toUpperCase() + ' · ' + it.matPct + '% OR GIFT', 'purple'];
+  if (it.matSlab) return [S.tag + ' ' + it.matSlab.toUpperCase() + ' · ' + it.matPct + '%' + og, 'purple'];
   if (it.accPct)  return [it.accPct + '% OFF · ACCESSORIES', 'purple'];
   if (it.scheme === 'HF')  return ['HF SCHEME', 'ok'];
   if (it.scheme === 'KX3') return ['KREATION X3 SCHEME', 'info'];
   if (it.scheme === 'HS')  return [it.hsSlab1 ? 'HS · SLAB 1 ONLY' : 'HS SCHEME', 'info'];
   if (it.sheet === 'Mattress' || it.mat) {
     const ms = mattressSchemeOf([it.name, it.item].filter(Boolean).join(' '));
-    if (ms) return ['Q3 ' + ms.slab.toUpperCase() + ' · ' + ms.pct + '% OR GIFT', 'purple'];
+    if (ms) return [S.tag + ' ' + ms.slab.toUpperCase() + ' · ' + ms.pct + '%' + og, 'purple'];
   }
   return null;
 }
 // What the scheme gives on this item bought alone — for the product sheet.
 function itemSchemeEstimate(it) {
-  const S = SCHEME_Q326, mrp = itemMrpIncl(it);
+  const S = consumerScheme(), mrp = itemMrpIncl(it);
   if (!mrp) return null;
-  if (it.q3flag === 'coco_blocked') return { tone:'bad', title:'Not under the Q3 scheme', lines:['Not to be sold from COCO / franchisee under the Q3 scheme — no scheme discount applies.'] };
+  if (it.q3flag === 'coco_blocked') return { tone:'bad', title:`Not under the ${S.code} scheme`, lines:[`Not to be sold from COCO / franchisee under the ${S.code} scheme — no scheme discount applies.`] };
   if (it.q3flag === 'mop_only')     return { tone:'warn', title:'Freshca · sold at MOP', lines:['Fresca / Freshca range is not part of the consumer scheme — sell at MOP (CPL + GST).'] };
   const isMat = it.sheet === 'Mattress' || it.mat;
   const ms = it.matSlab ? (S.mattress.find(m => m.slab === it.matSlab) || { slab: it.matSlab, pct: it.matPct })
@@ -721,7 +722,7 @@ function itemSchemeEstimate(it) {
     const pct = it.matPct || ms.pct;
     const lines = [`${pct}% off → ~${'₹' + Math.round(mrp * (1 - pct / 100)).toLocaleString('en-IN')} (was ₹${mrp.toLocaleString('en-IN')})`];
     if (ms.single) lines.push('🎁 Or free gift instead — single (< 48″): ' + ms.single + ' · double (≥ 48″): ' + ms.double);
-    return { tone:'purple', title:`Q3 mattress scheme · ${ms.slab}`, lines };
+    return { tone:'purple', title:`${S.code} mattress scheme · ${ms.slab}`, lines };
   }
   if (it.accPct) return { tone:'purple', title:it.accName, lines:[`${it.accPct}% off → ~₹${Math.round(mrp * (1 - it.accPct / 100)).toLocaleString('en-IN')}`] };
   if (it.scheme) {
@@ -729,8 +730,9 @@ function itemSchemeEstimate(it) {
     const H = hfScheme();
     const slabs = it.scheme === 'KX3' ? S.kx3 : it.scheme === 'HS' ? S.hs : H.hf;
     const sl = it.hsSlab1 ? { ...slabs[0], idx: 0 } : schemeSlab(slabs, mrp);
-    const tot = sl.pct + 5;
-    const lines = [`If bought alone → slab ${sl.pct}% + scratch card 5% (assured) = ${tot}% off → ~₹${Math.round(mrp * (1 - tot / 100)).toLocaleString('en-IN')}`];
+    const scr = S.scratch.length ? 5 : 0, tot = sl.pct + scr;
+    const lines = [scr ? `If bought alone → slab ${sl.pct}% + scratch card 5% (assured) = ${tot}% off → ~₹${Math.round(mrp * (1 - tot / 100)).toLocaleString('en-IN')}`
+                       : `If bought alone → slab ${sl.idx + 1}: ${tot}% off → ~₹${Math.round(mrp * (1 - tot / 100)).toLocaleString('en-IN')}`];
     if (isHF && sl.coin) lines.push(`🪙 ${H.code}: assured ${sl.coin} (Dhanteras / Diwali reward)`);
     lines.push(it.hsSlab1 ? 'Storwel Aura / Neo / Neolite / Storease are always HS slab 1.' : 'Slab may go up as more items are added to the order.');
     return { tone:'ok', title:`${isHF ? H.code : S.code} · ${it.scheme === 'KX3' ? 'Kreation X3' : it.scheme} scheme`, lines };
@@ -9092,7 +9094,8 @@ function CollectiblesScreen({ctx}) {
 // stored on the order, and none of it is drawn on the order-form PDF or the
 // customer WhatsApp message. Channel-partner margins are manager/admin only.
 const SCHEME_Q326 = {
-  code: 'Q326', name: 'Grand Festive Offer',
+  code: 'Q326', name: 'Grand Festive Offer', tag: 'Q3',
+  exch: { hsSlabs: 99, kx3Slabs: 99, mat: 5 },
   from: '2026-10-02', to: '2026-12-16', cpTo: '2026-12-17',
   // Slabs are on the CPL + GST value. HF slab value = HF + HS + Mattress total.
   hf:  [{max:29999,pct:3,label:'Up to ₹29,999'},{max:79999,pct:5,label:'₹30,000 – 79,999'},{max:99999,pct:7,label:'₹80,000 – 99,999'},
@@ -9137,6 +9140,55 @@ const SCHEME_Q326 = {
           ['Marshmallow Wedge','Marshmallow Wedge','52121505SD00091',8701]],
 };
 
+// Christmas Bonanza Offer (XMAS26) — all India, 18.12.2026 – 03.01.2027 (CP
+// order booking till 04.01.2027). Replaces Q326 once it starts: new HF / HS /
+// Kreation X3 slabs, mattress discount only (no free gifts), no scratch card.
+// Same shape as SCHEME_Q326 so every scheme screen reads either one.
+const SCHEME_XMAS26 = {
+  code: 'XMAS26', name: 'Christmas Bonanza Offer', tag: 'XMAS',
+  from: '2026-12-18', to: '2027-01-03', cpTo: '2027-01-04',
+  hf:  [{max:29999,pct:8,label:'Up to ₹29,999'},{max:79999,pct:10,label:'₹30,000 – 79,999'},{max:99999,pct:12,label:'₹80,000 – 99,999'},
+        {max:149999,pct:14,label:'₹1,00,000 – 1,49,999'},{max:249999,pct:16,label:'₹1,50,000 – 2,49,999'},
+        {max:399999,pct:18,label:'₹2,50,000 – 3,99,999'},{max:599999,pct:20,label:'₹4,00,000 – 5,99,999'},
+        {max:Infinity,pct:25,label:'₹6,00,000 & above'}],
+  hs:  [{max:39999,pct:6,label:'Up to ₹39,999'},{max:79999,pct:7,label:'₹40,000 – 79,999'},{max:Infinity,pct:8,label:'₹80,000 & above'}],
+  kx3: [{max:200000,pct:10,label:'Up to ₹2 lakh'},{max:Infinity,pct:12,label:'Above ₹2 lakh'}],
+  scratch: [],            // no digital scratch card in this circular
+  // Exchange: +2% HF up to slab 4, +1% HS / Kreation X3 slab 1 only; mattress +5% (all slabs).
+  exch: { hsSlabs: 1, kx3Slabs: 1, mat: 5 },
+  emiMin: 30000,          // EMI & No-Cost EMI from ₹30,000 (HS / HF); applicable on mattress
+  mattress: [
+    { slab:'Super Slab', pct:20, models:['Reborn','Mist Pro','Space Edge LX','Ogma','Expressiv'] },
+    { slab:'Slab 1', pct:12,
+      models:['Superlatx','Orthomatic Plus NX','Orthomatic Dlx Nx','Orthomatic Deluxe','Snugly Lux','Snugly LX','Accupadic','Ortho Delux',
+              'Orthomatic Premium','Orthomatic Max','Ortho Plus','Posture Plus','Ultima Plus','Elegenza','Spinefine','Innergize',
+              'Orthomatic Super','Slp Essential','Sleep Essential','Slp Comfort','Sleep Comfort','Aqmatic','Sleep Grande',
+              'Orthomatic Care PT','Springomatic','Sleep Renew'] },
+    { slab:'Slab 2', pct:10,
+      models:['Spinemax Memory','Superbond NX','Melody','Neofeel','D-Plus','Sleepcot ET','Dr. Jogy','Swing','Aventura','Sleepsy',
+              'Bravo','Napster ET','Dual Delite','Superb Coir','Vertebro Coir','Hyrise'] },
+    { slab:'Slab 3', pct:10,
+      models:['Ace Pro','Insignia','Sleepcot','Zen','Zen Ultra','Atom','Hero','Snow White','Breeze Neo','Nutrend','Lotus Pro','Tulip'] },
+  ],
+  notFromStore: ['Swing','Hero','Echo','Insignia','Sleepcot','Zen','Atom','Snow White'],
+  accessories: [['Marshmallow Wedge',20],['Marshmallow',20],['Candyfloss',20],['Cushion',20],['Apollo',15],['Wonder',15],
+                ['Fresh',15],['Sentinel',15],['Neckfine',15],['Nixy',10],['Neon',10]],
+  gifts: [],
+};
+// Christmas channel-partner schemes (HS / HF + mattress) — manager & admin only.
+const CP_XMAS26 = {
+  lineDisc: [['HS incl. Kreation X3','4%'],['HF','6%']],
+  hfReimb:  [['Over ₹1 lakh','14%','1%'],['Over ₹1.5 lakh','16%','2%'],['Over ₹2.5 lakh','18%','4%'],['Over ₹4 lakh','20%','6%'],['Over ₹6 lakh','25%','11%']],
+  mattress: [['₹5,00,000 & above','7%'],['₹3,00,000 – 4,99,999','5%'],['₹1,00,000 – 2,99,999','4%'],['Up to ₹99,999','3%']],
+  npi: 'Mist Pro, Orthomatic Care PT, Space Edge LX, Springomatic, Spinemax Memory, Ortho Plus NX, Orthomatic Deluxe NX, Snugly LX, Ace Pro, Dual Delite, Superb Coir and NPI mattresses launched in the scheme period',
+  accessories: 'Apollo, Wonder, Fresh, Sentinel, Cushions, Candyfloss, Marshmallow, Marshmallow Wedge 20% · Nixy, Neon, Neckfine Visco + Memory Foam Pillow 15%',
+};
+function xmasLive(today) { const d = today || istTodayISO(); return d >= SCHEME_XMAS26.from && d <= SCHEME_XMAS26.cpTo; }
+// The consumer scheme (HF / HS / Kreation X3 / mattress slabs) in force: XMAS26
+// from 18 Dec 2026, Q326 before that.
+function consumerScheme(today) { const d = today || istTodayISO(); return d >= SCHEME_XMAS26.from ? SCHEME_XMAS26 : SCHEME_Q326; }
+function cpScheme(today) { return consumerScheme(today) === SCHEME_XMAS26 ? CP_XMAS26 : CP_Q326; }
+
 // Dhanteras & Diwali Offer (DDO26) — all India except Tamil Nadu, 30.10.2026 –
 // 10.11.2026. While it is live it REPLACES the Q326 Home Furniture slabs: new
 // assured discount % + digital scratch card + an assured gold / silver coin.
@@ -9160,7 +9212,7 @@ const SCHEME_DDO26 = {
 const HF_EXCHANGE_MAX = 149999;
 function ddoLive(today) { const d = today || istTodayISO(); return d >= SCHEME_DDO26.from && d <= SCHEME_DDO26.to; }
 // Home Furniture slabs in force today: DDO26 during Dhanteras / Diwali, else Q326.
-function hfScheme(today) { return ddoLive(today) ? SCHEME_DDO26 : SCHEME_Q326; }
+function hfScheme(today) { return ddoLive(today) ? SCHEME_DDO26 : consumerScheme(today); }
 function hfSlabNo(sl) { return sl.slab || sl.idx + 1; }
 
 // Grand Wedding Offer (WED2026) — Pan India except Tamil Nadu, 11.11.2026 –
@@ -9255,7 +9307,7 @@ function wedAdvice(o, today) {
 function schemeLineSuggestions(o) {
   const a = schemeAdvice(o);
   if (a.b2b || !a.inPeriod) return (o.items || []).map(() => null);
-  const S = SCHEME_Q326;
+  const S = consumerScheme(a.today);
   return (o.items || []).map(it => {
     if (!it || it.manual || it.ageing || it.sweetner || it.offerSec || it._group) return null;
     const kind = schemeLineKind(it);
@@ -9265,7 +9317,7 @@ function schemeLineSuggestions(o) {
     if (kind === 'KX3' && a.kx3) return { pct: a.kx3.pct, code: S.code, why: S.code + ' Kreation X3 slab ' + (a.kx3.idx + 1) };
     if (kind === 'MAT') {
       const m = mattressSchemeOf([it.name, it.item].filter(Boolean).join(' '));
-      return m ? { pct: m.pct, code: S.code, why: S.code + ' mattress ' + m.slab + ' — or free gift instead' } : null;
+      return m ? { pct: m.pct, code: S.code, why: S.code + ' mattress ' + m.slab + (m.single ? ' — or free gift instead' : '') } : null;
     }
     if (kind === 'MATACC') {
       const hay = schemeNorm(it.name);
@@ -9308,6 +9360,7 @@ function liveSchemeChips(today) {
   const d = today || istTodayISO(), out = [];
   if (wedLive(d)) out.push({ code: SCHEME_WED26.code, label: '💍 ' + SCHEME_WED26.code });
   if (ddoLive(d)) out.push({ code: SCHEME_DDO26.code, label: '🪔 ' + SCHEME_DDO26.code });
+  if (d >= SCHEME_XMAS26.from && d <= SCHEME_XMAS26.to) out.push({ code: SCHEME_XMAS26.code, label: '🎄 ' + SCHEME_XMAS26.code });
   if (d >= SCHEME_Q326.from && d <= SCHEME_Q326.to) out.push({ code: SCHEME_Q326.code, label: SCHEME_Q326.code });
   return out;
 }
@@ -9449,16 +9502,19 @@ function schemeSlab(slabs, v) {
   return { idx, ...slabs[idx] };
 }
 // Longest model names first, so "Sleepcot ET" wins over "Sleepcot" and
-// "Zen Ultra" over "Zen".
-const _MATTRESS_KEYS = SCHEME_Q326.mattress
-  .flatMap((s, si) => s.models.map(m => ({ key: schemeNorm(m), model: m, si })))
-  .sort((a, b) => b.key.length - a.key.length);
+// "Zen Ultra" over "Zen". Built per scheme (Q326 / XMAS26), on first use.
+function _mattressKeys(S) {
+  if (!S._matKeys) S._matKeys = S.mattress
+    .flatMap((s, si) => s.models.map(m => ({ key: schemeNorm(m), model: m, si })))
+    .sort((a, b) => b.key.length - a.key.length);
+  return S._matKeys;
+}
 function mattressSchemeOf(text) {
-  const hay = schemeNorm(text);
-  const hit = _MATTRESS_KEYS.find(k => hay.indexOf(k.key) >= 0);
+  const S = consumerScheme(), hay = schemeNorm(text);
+  const hit = _mattressKeys(S).find(k => hay.indexOf(k.key) >= 0);
   if (!hit) return null;
-  return { ...SCHEME_Q326.mattress[hit.si], model: hit.model,
-           notFromStore: SCHEME_Q326.notFromStore.some(m => schemeNorm(m) === hit.key) };
+  return { ...S.mattress[hit.si], model: hit.model,
+           notFromStore: S.notFromStore.some(m => schemeNorm(m) === hit.key) };
 }
 // Width in inches when the line name carries "L W T" inches (e.g. "… Mat 72 48 10").
 function mattressWidthIn(text) {
@@ -9493,7 +9549,7 @@ function schemeListValue(it) {
 // Work out every scheme that applies to an order. Pure — never mutates the order.
 function schemeAdvice(o) {
   const today = istTodayISO();
-  const S = SCHEME_Q326;
+  const S = consumerScheme(today);
   const lines = (o.items || []).map(it => ({ it, kind: schemeLineKind(it), value: schemeListValue(it) }));
   const sum = k => lines.filter(l => k.indexOf(l.kind) >= 0).reduce((s, l) => s + l.value, 0);
   const hfValue = sum(['HF']), hsValue = sum(['HS']), hsDistValue = sum(['HSDIST']), kx3Value = sum(['KX3']), matValue = sum(['MAT']);
@@ -9532,7 +9588,8 @@ function schemeAdvice(o) {
     bestfest: lines.filter(l => l.kind === 'BEST').map(l => l.it.name),
     other: lines.filter(l => l.kind === 'OTHER').map(l => l.it.name),
     assuredAmt: Math.round(assured / 100),
-    scratch: !!(hf || hs || hsDist || kx3),
+    scratch: !!(hf || hs || hsDist || kx3) && S.scratch.length > 0,
+    S, xmas: S === SCHEME_XMAS26,
     txn, bank: bankOffersFor(txn, today), emi: emiOptionsFor(txn, today),
     wed,
   };
@@ -9588,8 +9645,9 @@ function SchemeAdvisorPanel({ order }) {
   const items = order.items || [];
   const a = React.useMemo(() => schemeAdvice(order), [order]);
   if (!items.length) return null;
-  const S = SCHEME_Q326;
+  const S = a.S;
   const pct = n => n + '%';
+  const sc = S.scratch.length ? ' + scratch card' : '';
   const nOffers = [a.hf, a.hs, a.hsDist, a.kx3].filter(Boolean).length + a.mattress.length + (a.bank.length ? 1 : 0) + ((a.emi.card.length || a.emi.bajaj.length) ? 1 : 0) + (a.wed.reward ? 1 : 0);
   return (
     <div style={{ margin: '14px 14px 0', border: `1.5px dashed ${T.purple}`, borderRadius: 10, background: '#fff', overflow: 'hidden' }}>
@@ -9603,18 +9661,18 @@ function SchemeAdvisorPanel({ order }) {
       </div>
       {open && (
         <div style={{ padding: '10px 12px 4px' }}>
-          {a.b2b && <SchemeBox tone="bad" title="B2B order">The Q326 consumer schemes are not valid on B2B / institutional orders.</SchemeBox>}
-          {!a.inPeriod && <SchemeBox tone="warn" title="Outside scheme period">Q326 runs {_fmtD(S.from)} – {_fmtD(S.to)}. Today is {_fmtD(a.today)}.</SchemeBox>}
+          {a.b2b && <SchemeBox tone="bad" title="B2B order">The {S.code} consumer schemes are not valid on B2B / institutional orders.</SchemeBox>}
+          {!a.inPeriod && <SchemeBox tone="warn" title="Outside scheme period">{S.code} runs {_fmtD(S.from)} – {_fmtD(S.to)}. Today is {_fmtD(a.today)}.</SchemeBox>}
 
           {(a.hf || a.hs || a.hsDist || a.kx3) && (
             <SchemeBox tone="purple" title={`Furniture & storage · code ${a.hf ? a.hfCode : S.code}`}>
-              {a.hf && <div><b>Home Furniture</b> {_inr(a.hf.value)} → <b>{a.hf.wed ? '💍 Wedding ' : ''}Slab {a.hf.no}: {pct(a.hf.pct)}</b> + scratch card{a.coin ? <> + <b>🪙 {a.coin}</b></> : ''}<div style={{ fontSize: 10.5, color: T.ink4 }}>Slab value (HF + HS + Mattress, CPL + GST) {_inr(a.hf.basis)} · {a.hf.label}</div></div>}
-              {a.hs && <div style={{ marginTop: 4 }}><b>Home Storage</b> {_inr(a.hs.value)} → <b>Slab {a.hs.idx + 1}: {pct(a.hs.pct)}</b> + scratch card</div>}
-              {a.hsDist && <div style={{ marginTop: 4 }}><b>Storwel Aura / Neo / Neolite / Storease</b> {_inr(a.hsDist.value)} → <b>1%</b> + scratch card (always HS slab 1)</div>}
-              {a.kx3 && <div style={{ marginTop: 4 }}><b>Kreation X3</b> {_inr(a.kx3.value)} → <b>{pct(a.kx3.pct)}</b> + scratch card</div>}
+              {a.hf && <div><b>Home Furniture</b> {_inr(a.hf.value)} → <b>{a.hf.wed ? '💍 Wedding ' : ''}Slab {a.hf.no}: {pct(a.hf.pct)}</b>{sc}{a.coin ? <> + <b>🪙 {a.coin}</b></> : ''}<div style={{ fontSize: 10.5, color: T.ink4 }}>Slab value (HF + HS + Mattress, CPL + GST) {_inr(a.hf.basis)} · {a.hf.label}</div></div>}
+              {a.hs && <div style={{ marginTop: 4 }}><b>Home Storage</b> {_inr(a.hs.value)} → <b>Slab {a.hs.idx + 1}: {pct(a.hs.pct)}</b>{sc}</div>}
+              {a.hsDist && <div style={{ marginTop: 4 }}><b>Storwel Aura / Neo / Neolite / Storease</b> {_inr(a.hsDist.value)} → <b>{pct(a.hsDist.pct)}</b>{sc} (always HS slab 1)</div>}
+              {a.kx3 && <div style={{ marginTop: 4 }}><b>Kreation X3</b> {_inr(a.kx3.value)} → <b>Slab {a.kx3.idx + 1}: {pct(a.kx3.pct)}</b>{sc}</div>}
               <div style={{ marginTop: 6, fontWeight: 800, color: T.purple }}>Assured discount ≈ {_inr(a.assuredAmt)} (on CPL + GST)</div>
               <div style={{ fontSize: 10.5, color: T.ink4, marginTop: 4 }}>
-                {a.hf && a.hf.wed ? <><b>No exchange</b> under the Grand Wedding Offer. </> : <>Exchange: +2% on HF {a.hf && a.hf.noExch ? <b>(not available — slab value above ₹1,49,999; free pick-up only)</b> : '(up to ₹1,49,999 slab value)'} · +1% on HS (all slabs). </>}
+                {a.hf && a.hf.wed ? <><b>No exchange</b> under the Grand Wedding Offer. </> : <>Exchange: +2% on HF {a.hf && a.hf.noExch ? <b>(not available — slab value above ₹1,49,999; free pick-up only)</b> : '(up to ₹1,49,999 slab value)'} · +1% on HS {S.exch.hsSlabs < 9 ? (a.hs && a.hs.idx >= S.exch.hsSlabs ? <b>(not available — HS above slab {S.exch.hsSlabs})</b> : '(HS & Kreation X3 slab 1 only)') : '(all slabs)'}. </>}
                 Not valid on B2B, modular kitchen, SSD &amp; accessories. Cannot be clubbed with other offers except exchange.
               </div>
             </SchemeBox>
@@ -9664,19 +9722,23 @@ function SchemeAdvisorPanel({ order }) {
           )}
 
           {a.mattress.length > 0 && (
-            <SchemeBox tone="purple" title="Mattress · gift OR discount (no scratch card)">
+            <SchemeBox tone="purple" title={a.xmas ? `Mattress · ${S.code} discount (standalone scheme)` : 'Mattress · gift OR discount (no scratch card)'}>
               {a.mattress.map((m, i) => (
                 <div key={i} style={{ padding: '5px 0', borderTop: i ? `1px solid ${T.purpleLine}` : 'none' }}>
                   <div style={{ fontWeight: 700, color: T.ink }}>{m.name} × {m.qty}</div>
                   {m.scheme ? (<>
+                    {m.scheme.single ? (<>
                     <div><b>{m.scheme.slab}</b> — free gift <b>or {m.scheme.pct}%</b> discount</div>
                     <div style={{ fontSize: 11, color: (!m.width || m.width < 48) ? T.ink2 : T.ink4 }}>• Single (&lt; 48″): {m.scheme.single}</div>
                     <div style={{ fontSize: 11, color: (!m.width || m.width >= 48) ? T.ink2 : T.ink4 }}>• Double (≥ 48″): {m.scheme.double}</div>
+                    </>) : <div><b>{m.scheme.slab}</b> — <b>{m.scheme.pct}%</b> discount (+{S.exch.mat}% with exchange)</div>}
                     {m.scheme.notFromStore && <div style={{ fontSize: 11, color: T.bad, fontWeight: 700 }}>⚠ {m.scheme.model} is NOT to be sold from COCO / franchisee under this scheme.</div>}
                   </>) : <div style={{ fontSize: 11, color: T.warn }}>Model not in the scheme list — regional mattresses fall in Slab 3 (10%). Confirm with the circular.</div>}
                 </div>
               ))}
-              <div style={{ fontSize: 10.5, color: T.ink4, marginTop: 4 }}>Book gifts at 99.99% discount on basic + GST, in proportion to mattresses. Exchange: +5% on top of the discount (no extra discount if the customer takes the gift).</div>
+              <div style={{ fontSize: 10.5, color: T.ink4, marginTop: 4 }}>{a.xmas
+                ? <>No free gifts in {S.code}. Exchange: +5% on top of the slab discount, all slabs. Discount on basic price only · EMI &amp; NCEMI apply · not on bulk / institutional orders.</>
+                : <>Book gifts at 99.99% discount on basic + GST, in proportion to mattresses. Exchange: +5% on top of the discount (no extra discount if the customer takes the gift).</>}</div>
             </SchemeBox>
           )}
           {a.accessories.length > 0 && (
@@ -9696,7 +9758,10 @@ function SchemeAdvisorPanel({ order }) {
             <div style={{ fontSize: 10.5, color: T.ink4, marginTop: 4 }}>Automated on Pinelabs POS · 1 per card per month · not on standalone sweetener / EOL / ageing stock · not on co-branded cards.</div>
           </SchemeBox>
           <SchemeBox title="EMI options">
-            {a.emi.expired ? `The EMI circular expired on ${_fmtD(EMI_FY27.till)}.` : (<>
+            {a.xmas ? (<>
+              <div><b>{S.code}:</b> EMI &amp; No-Cost EMI from {_inr(S.emiMin)} on HS / HF · applicable on mattress — {a.txn >= S.emiMin ? <b>eligible ✓</b> : <>needs {_inr(S.emiMin)}+ (now {_inr(a.txn)})</>}</div>
+              <div style={{ fontSize: 10.5, color: T.ink4 }}>Tenure / bank terms as per the current finance circular.</div>
+            </>) : a.emi.expired ? `The EMI circular expired on ${_fmtD(EMI_FY27.till)}.` : (<>
               <div><b>Card EMI:</b> {a.emi.card.length ? a.emi.card.map(t => `${t.m}m ${t.type}`).join(' · ') : 'needs ₹15,000+'}</div>
               <div><b>Bajaj paper finance:</b> {a.emi.bajaj.length ? a.emi.bajaj.map(t => `${t.t}${t.cust !== '0%' ? ' (cust. ' + t.cust + ')' : ' no cost'}`).join(' · ') : 'needs ₹30,000+'} <span style={{ color: T.ink4 }}>· ₹399 processing</span></div>
             </>)}
@@ -9715,14 +9780,15 @@ function SchemeLibrary({ user }) {
   const [val, setVal] = React.useState('');
   const v = Number(String(val).replace(/[^\d.]/g, '')) || 0;
   const today = istTodayISO();
-  const S = SCHEME_Q326;
+  const S = consumerScheme(today), xmas = S === SCHEME_XMAS26, CP = cpScheme(today);
+  const sc = S.scratch.length ? ' + scratch card' : '';
   const wed = wedLive(today), wedHi = v ? SCHEME_WED26.slabs.findIndex(s => v >= s.min && v <= s.max) : -1;
-  const tabs = [today <= SCHEME_WED26.to && ['wedding', '💍 Wedding'], ['hfhs', 'HF / HS'], ['mattress', 'Mattress'], ['scratch', 'Scratch card'], ['bank', 'Bank offers'], ['emi', 'EMI'], isManager && ['cp', 'Channel partner']].filter(Boolean);
+  const tabs = [today <= SCHEME_WED26.to && ['wedding', '💍 Wedding'], ['hfhs', xmas ? '🎄 HF / HS' : 'HF / HS'], ['mattress', xmas ? '🎄 Mattress' : 'Mattress'], !xmas && ['scratch', 'Scratch card'], !xmas && ['bank', 'Bank offers'], ['emi', 'EMI'], isManager && ['cp', 'Channel partner']].filter(Boolean);
   const live = today >= S.from && today <= S.to;
   const ended = d => today > d ? <Pill tone="bad" size="sm">ENDED</Pill> : <Pill tone="ok" size="sm">TILL {_fmtD(d).toUpperCase()}</Pill>;
   const H = hfScheme(today), ddo = H === SCHEME_DDO26;
   const hfHi = v ? schemeSlab(H.hf, v).idx : -1, hsHi = v ? schemeSlab(S.hs, v).idx : -1, kxHi = v ? schemeSlab(S.kx3, v).idx : -1;
-  const win = CP_Q326.giftWindows.findIndex(w => today >= w[0] && today <= w[1]);
+  const win = (CP.giftWindows || []).findIndex(w => today >= w[0] && today <= w[1]);
   return (
     <div style={{ margin: '12px 16px 4px', background: '#fff', border: `1.5px solid ${T.purpleLine}`, borderRadius: 12, overflow: 'hidden' }}>
       <div style={{ padding: '11px 14px', background: T.purpleSoft, borderBottom: `1px solid ${T.purpleLine}` }}>
@@ -9730,10 +9796,10 @@ function SchemeLibrary({ user }) {
           <div style={{ fontSize: 10, fontWeight: 800, color: T.purple, letterSpacing: .8, textTransform: 'uppercase' }}>🔒 Schemes · staff only</div>
           {live ? <Pill tone="ok" size="sm">LIVE</Pill> : <Pill tone="bad" size="sm">{today < S.from ? 'NOT STARTED' : 'ENDED'}</Pill>}
         </div>
-        <div style={{ fontSize: 15, fontWeight: 900, color: T.ink, marginTop: 2 }}>{S.code} · {S.name}</div>
+        <div style={{ fontSize: 15, fontWeight: 900, color: T.ink, marginTop: 2 }}>{xmas ? '🎄 ' : ''}{S.code} · {S.name}{xmas ? ' — get up to 25% off' : ''}</div>
         {ddo && <div style={{ fontSize: 12, fontWeight: 800, color: '#a16207', marginTop: 3 }}>🪔 + {SCHEME_DDO26.code} {SCHEME_DDO26.name} · {_fmtD(SCHEME_DDO26.from)} – {_fmtD(SCHEME_DDO26.to)} · gold &amp; silver coins</div>}
         {wed && <div style={{ fontSize: 12, fontWeight: 800, color: '#be185d', marginTop: 3 }}>💍 + {SCHEME_WED26.code} {SCHEME_WED26.name} · {_fmtD(SCHEME_WED26.from)} – {_fmtD(SCHEME_WED26.to)} · add-on · assured gifts</div>}
-        <div style={{ fontSize: 11, color: T.ink3 }}>{_fmtD(S.from)} – {_fmtD(S.to)} · COCO / Franchisee / Dealer · do not share with customers</div>
+        <div style={{ fontSize: 11, color: T.ink3 }}>{_fmtD(S.from)} – {_fmtD(S.to)}{xmas ? ` (CP booking till ${_fmtD(S.cpTo)})` : ''} · COCO / Franchisee / Dealer · do not share with customers</div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 9, padding: '7px 10px', background: '#fff', border: `1px solid ${T.line}`, borderRadius: 8 }}>
           <span style={{ fontSize: 12, color: T.ink3, fontWeight: 700 }}>₹</span>
           <input value={val} onChange={e => setVal(e.target.value)} inputMode="numeric" placeholder="Bill value (CPL + GST) to check slab / EMI"
@@ -9807,13 +9873,23 @@ function SchemeLibrary({ user }) {
               • From {_fmtD('2026-11-11')} the Q326 HF slabs apply again.
             </SchemeBox>
           </>) : (<>
-            <div style={{ fontSize: 12, fontWeight: 800, color: T.ink, marginBottom: 5 }}>Home Furniture (HF) — assured discount + scratch card</div>
-            <SchemeTable head={['Slab', 'CPL + GST', 'Discount']} rows={S.hf.map((s, i) => [i + 1, s.label, s.pct + '% + scratch card'])} hi={hfHi} />
+            <div style={{ fontSize: 12, fontWeight: 800, color: T.ink, marginBottom: 5 }}>Home Furniture (HF) — assured discount{sc}</div>
+            <SchemeTable head={['Slab', 'CPL + GST', 'Discount']} rows={S.hf.map((s, i) => [i + 1, s.label, s.pct + '%' + sc])} hi={hfHi} />
           </>)}
           <div style={{ fontSize: 12, fontWeight: 800, color: T.ink, marginBottom: 5 }}>Home Storage (HS)</div>
-          <SchemeTable head={['Slab', 'CPL + GST', 'Discount']} rows={S.hs.map((s, i) => [i + 1, s.label, s.pct + '% + scratch card'])} hi={hsHi} />
+          <SchemeTable head={['Slab', 'CPL + GST', 'Discount']} rows={S.hs.map((s, i) => [i + 1, s.label, s.pct + '%' + sc])} hi={hsHi} />
           <div style={{ fontSize: 12, fontWeight: 800, color: T.ink, marginBottom: 5 }}>Home Storage — Kreation X3</div>
-          <SchemeTable head={['Slab', 'Kreation X3 value', 'Discount']} rows={S.kx3.map((s, i) => [i + 1, s.label, s.pct + '% + scratch card'])} hi={kxHi} />
+          <SchemeTable head={['Slab', 'Kreation X3 value', 'Discount']} rows={S.kx3.map((s, i) => [i + 1, s.label, s.pct + '%' + sc])} hi={kxHi} />
+          {xmas ? (
+          <SchemeBox title="Points to note">
+            • HF slab is decided on the total of HF + HS + Mattress bought; HS, Kreation X3 &amp; mattress schemes are standalone.<br />
+            • Storwel Aura, Storwel Neo, Neolite &amp; Storease are always HS slab 1 ({S.hs[0].pct}%).<br />
+            • Exchange: +2% HF up to slab 4 (₹1,49,999) · +1% HS slab 1 &amp; Kreation X3 slab 1 only. Beyond that, exchange is free pick-up &amp; disposal only.<br />
+            • EMI &amp; No-Cost EMI from ₹30,000 · no digital scratch card in this offer.<br />
+            • Not valid on B2B, modular kitchen, SSD &amp; accessories · cannot be clubbed with other offers · no cancel-and-rebook of pre-scheme orders.<br />
+            • Use discount code <b>{S.code}</b>.
+          </SchemeBox>
+          ) : (
           <SchemeBox title="Points to note">
             • HF slab is decided on the total of HF + HS + Mattress bought; each scheme still applies on its own.<br />
             • Storwel Aura, Storwel Neo, Neolite &amp; Storease are always HS slab 1 (1%).<br />
@@ -9822,21 +9898,35 @@ function SchemeLibrary({ user }) {
             • Not valid on B2B, modular kitchen, SSD &amp; accessories · no cancel-and-rebook of pre-scheme orders.<br />
             • Bestfest items get EMI &amp; cashback offers · use discount code <b>{ddo ? SCHEME_DDO26.code : S.code}</b>.
           </SchemeBox>
+          )}
         </>)}
         {tab === 'mattress' && (<>
-          <div style={{ fontSize: 12, color: T.ink3, marginBottom: 6 }}>Gifts worth up to ₹24,000 — free gift <b>OR</b> discount, per mattress. No scratch card on mattresses.</div>
+          <div style={{ fontSize: 12, color: T.ink3, marginBottom: 6 }}>{xmas
+            ? <>{S.code} Mattress Scheme — Christmas Bonanza · {_fmtD(S.from)} – {_fmtD(S.to)} · slab-wise discount, no free gifts, no scratch card.</>
+            : <>Gifts worth up to ₹24,000 — free gift <b>OR</b> discount, per mattress. No scratch card on mattresses.</>}</div>
           {S.mattress.map((m, i) => (
-            <SchemeBox key={i} tone="purple" title={`${m.slab} · or ${m.pct}% off`}>
+            <SchemeBox key={i} tone="purple" title={m.single ? `${m.slab} · or ${m.pct}% off` : `${m.slab} · ${m.pct}% off`}>
               <div style={{ fontSize: 11, color: T.ink3, marginBottom: 4 }}>{m.models.join(', ')}{i === 3 ? ' + all regional mattresses' : ''}</div>
-              <div>• <b>Single (&lt; 48″):</b> {m.single}</div>
-              <div>• <b>Double (≥ 48″):</b> {m.double}</div>
+              {m.single && <div>• <b>Single (&lt; 48″):</b> {m.single}</div>}
+              {m.double && <div>• <b>Double (≥ 48″):</b> {m.double}</div>}
             </SchemeBox>
           ))}
           <SchemeBox tone="bad" title="Not from COCO / franchisee">{S.notFromStore.join(', ')} — not to be sold under this scheme. Freshca is outside the scheme — sell at MOP (CPL + GST).</SchemeBox>
+          {S.gifts.length > 0 && (<>
           <div style={{ fontSize: 12, fontWeight: 800, color: T.ink, marginBottom: 5 }}>Gift items</div>
           <SchemeTable head={['Gift', 'Item', 'Code', 'CPL']} rows={S.gifts.map(g => [g[0], g[1], g[2], _inr(g[3])])} />
+          </>)}
           <div style={{ fontSize: 12, fontWeight: 800, color: T.ink, marginBottom: 5 }}>Accessories bought on their own</div>
           <SchemeTable head={['Accessory', 'Discount']} rows={S.accessories.map(([k, p]) => [k, p + '%'])} />
+          {xmas ? (
+          <SchemeBox title="Points to note">
+            • Exchange can be clubbed in all slabs — +5% added to the slab discount.<br />
+            • EMI &amp; No-Cost EMI apply · discount on basic price only (not on taxes).<br />
+            • Standalone scheme — not with the HS / HF scheme; mattress value still counts toward the HF slab.<br />
+            • Individual purchases only — not bulk / institutional · not on B2B or accessories-only purchases.<br />
+            • Purchase means order booking with advance · cannot be clubbed with other offers · discount code <b>{S.code}</b>.
+          </SchemeBox>
+          ) : (
           <SchemeBox title="Booking rules">
             • Pillows: 1 per mattress below 48″, 2 per mattress 48″ and wider · all gifts in proportion to mattresses booked.<br />
             • Comforter only with a ≥ 48″ mattress or 2 × &lt; 48″ · single bedsheet with &lt; 48″ · double bedsheet with ≥ 48″.<br />
@@ -9845,6 +9935,7 @@ function SchemeLibrary({ user }) {
             • Exchange: +5% on the slab discount; if the customer takes the gift, exchange is a facility only.<br />
             • EMI, cashback &amp; No-EMI cashback apply · not for bulk / institutional orders.
           </SchemeBox>
+          )}
         </>)}
         {tab === 'scratch' && (<>
           <SchemeBox tone="purple" title="Rewards (HF & HS only)">{S.scratch.map((r, i) => <div key={i}>• {r}</div>)}<div style={{ fontSize: 11, color: T.ink4, marginTop: 3 }}>With 50% or 100% off there is no additional 5%{ddo ? ' — and no Dhanteras gold / silver coin' : ''}.</div></SchemeBox>
@@ -9880,7 +9971,14 @@ function SchemeLibrary({ user }) {
             • HDFC debit eligibility: SMS MYHDFC to 5676712, missed call 9643222222, or WhatsApp MYOFFER to 7070022222.
           </SchemeBox>
         </>)}
-        {tab === 'emi' && (<>
+        {tab === 'emi' && xmas && (<>
+          <SchemeBox tone="purple" title={`${S.code} · EMI & No-Cost EMI`}>
+            • HS / HF: EMI &amp; NCEMI applicable from <b>{_inr(S.emiMin)}</b> onwards under this scheme{v ? (v >= S.emiMin ? <> — <b>{_inr(v)} is eligible ✓</b></> : <> — {_inr(v)} is below the minimum</>) : ''}.<br />
+            • Mattress: EMI &amp; NCEMI applicable with the mattress scheme.<br />
+            • Tenure, bank and processing-fee terms: as per the current finance circular.
+          </SchemeBox>
+        </>)}
+        {tab === 'emi' && !xmas && (<>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 5 }}><div style={{ fontSize: 12, fontWeight: 800, color: T.ink }}>Card EMI (Pinelabs) — minimum value</div>{ended(EMI_FY27.till)}</div>
           <SchemeTable head={['Tenure', 'Minimum', 'Type']} rows={EMI_FY27.card.map(t => [t.m + ' months', _inr(t.min), t.type + (v && v >= t.min ? ' ✓' : '')])} />
           <div style={{ fontSize: 12, fontWeight: 800, color: T.ink, marginBottom: 5 }}>Bank interest (excl. GST) &amp; customer processing fee</div>
@@ -9896,24 +9994,36 @@ function SchemeLibrary({ user }) {
         </>)}
         {tab === 'cp' && isManager && (<>
           <SchemeBox tone="warn" title="Manager / admin only">Dealer margins — never share with customers or sales floor staff.</SchemeBox>
-          <div style={{ fontSize: 12, fontWeight: 800, color: T.ink, marginBottom: 5 }}>HS / HF line discount (booked with Q326 till {_fmtD(S.cpTo)})</div>
-          <SchemeTable head={['Product line', 'Line discount']} rows={CP_Q326.lineDisc} />
+          <div style={{ fontSize: 12, fontWeight: 800, color: T.ink, marginBottom: 5 }}>HS / HF line discount (booked with {S.code} till {_fmtD(S.cpTo)})</div>
+          <SchemeTable head={['Product line', 'Line discount']} rows={CP.lineDisc} />
           <div style={{ fontSize: 12, fontWeight: 800, color: T.ink, marginBottom: 5 }}>HF reimbursement (on basic invoice value)</div>
-          <SchemeTable head={['Invoice value', 'If CP passes HF discount', 'Reimbursed']} rows={CP_Q326.hfReimb} />
+          <SchemeTable head={['Invoice value', 'If CP passes HF discount', 'Reimbursed']} rows={CP.hfReimb} />
+          {xmas ? (
+          <SchemeBox>
+            • {S.code} channel-partner scheme is on order booking — book every order with code <b>{S.code}</b> · line discount is over and above the standard discount.<br />
+            • GST invoice mandatory for reimbursement; claims audited by branch sales &amp; HO; one invoice per claim (multiple invoices need site photos after installation — tell the customer upfront).<br />
+            • Line discounts are automated — do not enter manually · no other scheme can be clubbed except exchange · not for institutional orders.<br />
+            • No cancel / amend / rebook of pre-scheme POs, nor of orders after the scheme period · follow company payment policy (delays may remove the discount).
+          </SchemeBox>
+          ) : (
           <SchemeBox>
             • GST invoice mandatory; claims audited by branch &amp; HO; one invoice per claim (multiple invoices need site photos after installation).<br />
             • VIP Luggage won by a customer is billed to the CP at ₹1,730 (CPL ₹8,950, item 53121600SD01180).<br />
             • ₹5,000 next-purchase vouchers: reimbursed with a minimum assured margin of 15% at HO's discretion.<br />
             • Line discounts are automated — do not enter manually · no other scheme can be clubbed except exchange.
           </SchemeBox>
-          <div style={{ fontSize: 12, fontWeight: 800, color: T.ink, marginBottom: 5 }}>Mattress — additional discount on WPL (single order)</div>
-          <SchemeTable head={['WPL order value', 'Additional discount']} rows={CP_Q326.mattress} />
+          )}
+          <div style={{ fontSize: 12, fontWeight: 800, color: T.ink, marginBottom: 5 }}>Mattress — additional discount on WPL (single order){xmas ? ' · Christmas Festive Offer' : ''}</div>
+          <SchemeTable head={['WPL order value', 'Additional discount']} rows={CP.mattress} />
           <SchemeBox>
-            • NPI mattresses 10%: {CP_Q326.npi}.<br />
-            • Freshca: on ≥ 48″, one double bedsheet / 2 pillows at contribution price.<br />
+            • NPI mattresses 10%: {CP.npi}.<br />
+            {xmas ? <>• NPI mattresses count toward the OB value for the slab · applies to all standard sizes, incl. Freshca &amp; regional mattresses.<br />
+            • Fresh order booking {_fmtD(S.from)} – {_fmtD(S.cpTo)} only — pending orders / cancel-and-rebook not considered · not for institutional orders.<br /></>
+            : <>• Freshca: on ≥ 48″, one double bedsheet / 2 pillows at contribution price.<br /></>}
             • Mattress discounts are entered manually; franchisee gets it as ATD after billing on total OB in the period.<br />
-            • CP accessory discounts: {CP_Q326.accessories}.
+            • CP accessory discounts (other than mattress booking): {CP.accessories}.
           </SchemeBox>
+          {!xmas && (<>
           <div style={{ fontSize: 12, fontWeight: 800, color: T.ink, marginBottom: 5 }}>Gift contribution (WPL w/o GST){win >= 0 ? ` · now: ${CP_Q326.giftWindows[win][2]}` : ''}</div>
           <SchemeTable head={['Gift', 'CPL', 'Early Bird 2 Oct–10 Nov', 'Golden 11–30 Nov', 'Last Chance 1–31 Dec']} rows={CP_Q326.gifts.map(g => [g[0], _inr(g[1]), _inr(g[2]), _inr(g[3]), _inr(g[4])])} />
           <div style={{ fontSize: 12, fontWeight: 800, color: T.ink, marginBottom: 5 }}>Bajaj interest split — scheme period</div>
@@ -9923,6 +10033,7 @@ function SchemeLibrary({ user }) {
             • Dealer reimbursement only on HF, HF+HS, HF+Mattress, HF+HS+Mattress — none on standalone HS or mattress.<br />
             • No reimbursement if minimum loan amount / approved tenure is not met.
           </SchemeBox>
+          </>)}
         </>)}
       </div>
     </div>
@@ -10332,7 +10443,7 @@ function HomeScreen({ctx}) {
 
   const tiles = [
     { key:'book',    label:'Book an Order',        sub:'New customer order',        emoji:'🛒', bg:'linear-gradient(135deg,#0b6b3a 0%,#0e5c4f 100%)', onClick:()=>{ctx.setOrder({...BLANK_ORDER(),salesExec:user?.name||''});nav('order');} },
-    { key:'offerzone',label:'Offer Zone',           sub:(wedLive()?'💍 Wedding offer · ':'')+(ddoLive()?'🪔 Dhanteras coins · ':'')+(offersLive()?'Q326 schemes · Bestfest & Sweetener':'Q326 schemes'), emoji:'🔥', bg:'linear-gradient(135deg,#6d28d9 0%,#4c1d95 100%)', onClick:()=>nav('offerzone') },
+    { key:'offerzone',label:'Offer Zone',           sub:(wedLive()?'💍 Wedding offer · ':'')+(ddoLive()?'🪔 Dhanteras coins · ':'')+(xmasLive()?'🎄 ':'')+(offersLive()?consumerScheme().code+' schemes · Bestfest & Sweetener':consumerScheme().code+' schemes'), emoji:'🔥', bg:'linear-gradient(135deg,#6d28d9 0%,#4c1d95 100%)', onClick:()=>nav('offerzone') },
     { key:'catalogue',label:'Interio Catalogue',    sub:'Designs · key points · sizes', emoji:'🖼️', bg:'linear-gradient(135deg,#b07f00 0%,#1a1b1f 100%)', onClick:()=>nav('catalogue') },
     canManual && { key:'manual', label:'Manual Order', sub:'Admin & owner only',    emoji:'📝', bg:'linear-gradient(135deg,#334155 0%,#1e293b 100%)', onClick:()=>{ctx.setOrder({...BLANK_ORDER(),manualOrder:true,salesExec:user?.name||''});nav('order');} },
     { key:'reports', label:'Sales Summary',        sub:'Month-to-date report',      emoji:'📊', bg:'linear-gradient(135deg,#0e7490 0%,#155e75 100%)', onClick:()=>nav('reports') },
