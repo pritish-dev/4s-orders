@@ -1986,18 +1986,35 @@ function warehouseTagOf(stock) {
 //   qty   — total available across GD1 / GD2 / SHOWROOM
 //   label — chip count text: the qty, or "✓" when no location qty is tagged
 function fourSAvailOf(fourSByCode, it) {
-  const none = { avail:false, qty:0, label:'' };
+  const none = { avail:false, qty:0, label:'', locs:[] };
   if (!fourSByCode || !it) return none;
-  const keys = [it.altCode, it.code].map(c=>String(c||'').toUpperCase().trim()).filter(Boolean);
+  // Codes are matched case-insensitively and ignoring stray spaces / dashes, and
+  // both the order code (altCode) and the original code are tried — the first
+  // one that actually has 4S stock wins (a 0-qty hit on one code no longer hides
+  // stock listed under the other).
+  const norm = c => String(c||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+  const keys = [...new Set([it.altCode, it.code].map(norm).filter(Boolean))];
+  let listedNoLoc = false;
   for (const k of keys) {
     const r = fourSByCode[k];
     if (!r) continue;
     const st = Array.isArray(r.stock) ? r.stock : [];
-    if (!st.length) return { avail:true, qty:0, label:'✓' };
-    const qty = st.reduce((s,x)=>s+Math.max(0,Number(x.q)||0),0);
-    return qty>0 ? { avail:true, qty, label:qty } : none;
+    if (!st.length) { listedNoLoc = true; continue; }
+    const locs = st.map(x=>({ b:String(x.b||''), q:Math.max(0,Number(x.q)||0) })).filter(x=>x.q>0);
+    const qty = locs.reduce((s,x)=>s+x.q,0);
+    if (qty>0) return { avail:true, qty, label:qty, locs };
   }
-  return none;
+  return listedNoLoc ? { avail:true, qty:0, label:'✓', locs:[] } : none;
+}
+
+// 4S stock chip + where it is (GD1 / GD2 / SHOWROOM), shown next to the Godrej
+// warehouse chips wherever an item's stock is displayed.
+function FourSStockChip({f4}) {
+  if (!f4 || !f4.avail) return null;
+  return <span style={{display:'inline-flex',alignItems:'center',gap:4}}>
+    <StockChip branch="4S" count={f4.label} low={f4.qty>0&&f4.qty<3}/>
+    {f4.locs && f4.locs.length>0 && <span style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:600}}>{f4.locs.map(l=>l.b+' '+l.q).join(' · ')}</span>}
+  </span>;
 }
 
 // Delivery-warehouse choices offered on the order form. ALL warehouses are
@@ -3180,7 +3197,7 @@ function isMTOItem(it) {
 //   0 = in stock (non-MTO), 1 = out of stock (non-MTO), 2 = made-to-order.
 function availabilityTier(it) {
   if (isMTOItem(it)) return 2;
-  const total = (it.stock || []).reduce((s, x) => s + (x.q || 0), 0);
+  const total = (it.stock || []).reduce((s, x) => s + (x.q || 0), 0) + (Number(it._f4) || 0);
   return total > 0 ? 0 : 1;
 }
 // Round half up: .5 and above → next integer, below .5 → previous integer.
@@ -4834,7 +4851,7 @@ function App() {
   // item code; value is the { code, name, stock:[{b,q,physical,booked}] } record.
   const fourSByCode = React.useMemo(() => {
     const m = {};
-    (fourSItems||[]).forEach(it => { const k = String(it.code||'').toUpperCase().trim(); if (k) m[k] = it; });
+    (fourSItems||[]).forEach(it => { const k = String(it.code||'').toUpperCase().replace(/[^A-Z0-9]/g,''); if (k) m[k] = it; });
     return m;
   }, [fourSItems]);
 
@@ -10908,6 +10925,7 @@ function OfferZoneScreen({ctx}) {
                       <span style={{display:'inline-block',background:T.purple,color:'#fff',fontWeight:800,fontSize:10,padding:'1px 7px',borderRadius:99}}>{o.pct}% OFF</span>
                       {o.pctSc>0 && <span style={{display:'inline-block',background:'#fdf6df',color:'#8a6d00',border:'1px solid #f2e2a8',fontWeight:800,fontSize:10,padding:'0 7px',borderRadius:99}}>{o.pctBase}% + {o.pctSc}% SCRATCH CARD</span>}
                       {o.stockQ>0 && <Pill tone="ok" size="sm">{o.stockQ} IN STOCK</Pill>}
+                      <FourSStockChip f4={fourSAvailOf(ctx.fourSByCode,o)}/>
                       {inCart && <Pill tone="green" size="sm">IN ORDER × {inCart.qty}</Pill>}
                     </div>
                     {o.launch ? <div style={{fontSize:10.5,color:T.warn,fontWeight:700}}>🚧 To be launched shortly</div> : null}
@@ -10956,7 +10974,7 @@ function OfferZoneScreen({ctx}) {
                     {it.extra && <div style={{fontSize:10,color:T.ink4,marginBottom:4}}>{it.extra}</div>}
                     <div style={{display:'flex',alignItems:'center',gap:5,flexWrap:'wrap'}}>
                       {(availStock.length>0||fourS.avail)
-                        ? <>{availStock.map(s=><StockChip key={s.b} branch={s.b} count={s.q} low={s.q<3}/>)}{fourS.avail && <StockChip key="4S" branch="4S" count={fourS.label} low={fourS.qty>0&&fourS.qty<3}/>}</>
+                        ? <>{availStock.map(s=><StockChip key={s.b} branch={s.b} count={s.q} low={s.q<3}/>)}<FourSStockChip key="4S" f4={fourS}/></>
                         : <span style={{fontSize:10,color:T.ink4}}>{mto?'Made to order':(hasStock?'No stock available':'Sync stock to see availability')}</span>}
                     </div>
                   </div>
@@ -11160,7 +11178,7 @@ function ProductThumb({src, size=64}) {
 // Premium product preview (Browse Items only). Shows the catalog photos, features,
 // measurements and colour/material swatches when the SKU matched a Product Catalog
 // row; otherwise a graceful "coming soon" state that keeps the SKU fully orderable.
-function ProductSheet({item, cat, onClose, onAdd}) {
+function ProductSheet({item, cat, onClose, onAdd, fourSByCode}) {
   const [ai,setAi]       = React.useState(0);
   const [imgErr,setImgErr] = React.useState({});
   const cplBase = Number(item.cpl)||Number(item.mrp)||0;
@@ -11171,7 +11189,9 @@ function ProductSheet({item, cat, onClose, onAdd}) {
   const vx = finderEntryOf(item, fc);
   const images  = vx && vx.img ? [catalogImg(vx)] : [];
   const swatches= (cat&&Array.isArray(cat.swatches))?cat.swatches:[];
-  const stockTotal = (item.stock||[]).reduce((s,x)=>s+x.q,0);
+  const godrejStock = (item.stock||[]).filter(s=>s.q>0);
+  const f4 = fourSAvailOf(fourSByCode, item);   // 4S warehouse (GD1 / GD2 / SHOWROOM)
+  const stockTotal = godrejStock.reduce((s,x)=>s+x.q,0) + f4.qty;
   const est = itemSchemeEstimate(item);
   const stag = itemSchemeTag(item);
   const featureLines = (cat&&cat.features) ? String(cat.features).split(/\r?\n|•|•|;/).map(s=>s.replace(/^[-*\s]+/,'').trim()).filter(Boolean) : [];
@@ -11221,6 +11241,13 @@ function ProductSheet({item, cat, onClose, onAdd}) {
             </div>
             <button onClick={onAdd} style={{padding:'11px 16px',borderRadius:8,background:T.green,color:'#fff',border:'none',fontWeight:700,fontSize:13.5,display:'flex',gap:6,alignItems:'center',cursor:'pointer'}}>{Icon.plus('#fff',14)}Add to order</button>
           </div>
+          {(godrejStock.length>0 || f4.avail) && (
+            <div style={{margin:'-4px 16px 12px',display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}>
+              <span style={{fontSize:9.5,fontWeight:800,letterSpacing:1,textTransform:'uppercase',color:T.ink4}}>Stock</span>
+              {godrejStock.map(s=><StockChip key={s.b} branch={s.b} count={s.q} low={s.q<3}/>)}
+              <FourSStockChip f4={f4}/>
+            </div>
+          )}
           {est && (
             <div style={{margin:'0 16px'}}>
               <SchemeBox tone={est.tone} title={est.title}>{est.lines.map((l,i)=><div key={i} style={{marginTop:i?3:0,fontSize:i?11:12}}>{l}</div>)}</SchemeBox>
@@ -11671,6 +11698,7 @@ function CatalogueSheet({x, g, onClose, onAdd, onFind}) {
                         <span style={{fontFamily:T.mono,fontSize:9.5,color:T.ink4,fontWeight:700}}>{it.altCode||it.code}</span>
                         {st && <Pill tone={st[1]} size="sm">{st[0]}</Pill>}
                         {stock>0 && <Pill tone="ok" size="sm">{stock} IN STOCK</Pill>}
+                        <FourSStockChip f4={fourSAvailOf(ctx.fourSByCode,it)}/>
                       </div>
                       {it.extra && <div style={{fontSize:10,color:T.ink4,marginTop:2}}>{it.extra}</div>}
                     </div>
@@ -11733,6 +11761,7 @@ function SearchScreen({ctx}) {
     const prepped = priceItems.map(pi => {
       const si = stockMap[pi.code];
       const it = si ? {...pi, stock:si.stock||[], mrp:si.mrp||pi.mrp||0, cpl:si.cpl||pi.cpl||0} : {...pi};
+      it._f4 = fourSAvailOf(ctx.fourSByCode, it).qty;   // 4S warehouse qty (for in-stock sorting)
       it._s = ([it.cat, it.item, it.name].filter(Boolean).join(' ')).toLowerCase();
       it._c = (it.code || '').toLowerCase();
       return it;
@@ -11746,7 +11775,7 @@ function SearchScreen({ctx}) {
       return it;
     });
     return prepped.concat(lockers);
-  }, [priceItems, items, hasPriceList, ctx.homeLockers]);
+  }, [priceItems, items, hasPriceList, ctx.homeLockers, ctx.fourSByCode]);
 
   // Category groups, exactly as the Interio Finder: Furniture / Mattress (the
   // price-book file) with their sheets as sub-categories, plus the Finder's
@@ -12055,7 +12084,7 @@ function SearchScreen({ctx}) {
                   {/* Stock chips — only warehouses that have stock available */}
                   <div style={{display:'flex',alignItems:'center',gap:5,flexWrap:'wrap'}}>
                     {(availStock.length>0||fourS.avail)
-                      ? <>{availStock.map(s=><StockChip key={s.b} branch={s.b} count={s.q} low={s.q<3}/>)}{fourS.avail && <StockChip key="4S" branch="4S" count={fourS.label} low={fourS.qty>0&&fourS.qty<3}/>}</>
+                      ? <>{availStock.map(s=><StockChip key={s.b} branch={s.b} count={s.q} low={s.q<3}/>)}<FourSStockChip key="4S" f4={fourS}/></>
                       : <span style={{fontSize:10,color:T.ink4}}>{mto?'Made to order':(hasStock?'No stock available':'Sync stock to see availability')}</span>}
                   </div>
                 </div>
@@ -12117,7 +12146,7 @@ function SearchScreen({ctx}) {
           <span style={{fontSize:13,fontWeight:700,display:'flex',alignItems:'center',gap:4}}>Continue booking →</span>
         </div>
       )}
-      {preview && <ProductSheet item={preview} cat={catalog[preview.catKey]} onClose={()=>setPreview(null)} onAdd={()=>{addToOrder(preview);setPreview(null);}}/>}
+      {preview && <ProductSheet item={preview} cat={catalog[preview.catKey]} fourSByCode={ctx.fourSByCode} onClose={()=>setPreview(null)} onAdd={()=>{addToOrder(preview);setPreview(null);}}/>}
       {manualEntry && <ManualItemSheet initialName={q} onClose={()=>setManualEntry(false)} onAdd={addManualItem}/>}
       <BottomNav screen="search" nav={nav}/>
     </div>
@@ -12791,7 +12820,7 @@ function OrderFormScreen({ctx, viewOnly}) {
                           style={{fontFamily:T.mono,fontSize:11,fontWeight:700,width:150,padding:'3px 6px',borderRadius:4,border:`1.5px solid ${it.code?T.line:T.bad}`,color:T.ink,background:'#fff'}}/>
                       : <span style={{fontFamily:T.mono,fontSize:10,color:T.ink4,fontWeight:600}}>{it.code}</span>}
                     {it.inStock>0 && <StockChip branch={it.branch||'STOCK'} count={it.inStock} low={it.inStock<3}/>}
-                    {(()=>{const f4=fourSAvailOf(ctx.fourSByCode,it);return f4.avail?<StockChip branch="4S" count={f4.label} low={f4.qty>0&&f4.qty<3}/>:null;})()}
+                    <FourSStockChip f4={fourSAvailOf(ctx.fourSByCode,it)}/>
                     {(!it.inStock)&&!fourSAvailOf(ctx.fourSByCode,it).avail&&<Pill tone="warn" size="sm">OOS</Pill>}
                     {it.discontinued&&<Pill tone="bad" size="sm">DISCONTINUED{it.discSince?' since '+it.discSince:''}</Pill>}
                   </div>
@@ -12909,7 +12938,7 @@ function OrderFormScreen({ctx, viewOnly}) {
                       how many. If the code isn't found we say so — but every location
                       stays selectable so a 4S booking is never blocked. */}
                   {(()=>{const opts=['34S','KB','4S'];const cur=it.whTag||'34S';const isFourS=_isFourS(cur);const subOpts=['GD1','GD2','SHOWROOM'];
-                    const fs=ctx.fourSByCode[String(it.code||'').toUpperCase().trim()];
+                    const fs=ctx.fourSByCode[String(it.code||'').toUpperCase().replace(/[^A-Z0-9]/g,'')];
                     const fsStock=fs&&Array.isArray(fs.stock)?fs.stock:[];
                     const availAt=wh=>{const s=fsStock.find(x=>String(x.b||'').toUpperCase().trim()===wh);return s?(Number(s.q)||0):null;};
                     const fsDefaultSub=(fsStock.filter(x=>(Number(x.q)||0)>0)[0]||{}).b||'GD1';
@@ -13294,7 +13323,7 @@ function OrderFormScreen({ctx, viewOnly}) {
           </div>}
       {partialPicker && <PartialDeliveryModal order={o} onCancel={()=>setPartialPicker(false)} onConfirm={confirmPartialDelivery}/>}
       {reschedulePicker && <RescheduleModal order={o} onCancel={()=>setReschedulePicker(false)} onConfirm={confirmReschedule}/>}
-      {warehouseSplit!=null && (o.items||[])[warehouseSplit] && <WarehouseSplitModal item={o.items[warehouseSplit]} fourS={ctx.fourSByCode[String(o.items[warehouseSplit].code||'').toUpperCase().trim()]} onCancel={()=>setWarehouseSplit(null)} onConfirm={parts=>{ splitItemAcrossWarehouses(warehouseSplit,parts); setWarehouseSplit(null); }}/>}
+      {warehouseSplit!=null && (o.items||[])[warehouseSplit] && <WarehouseSplitModal item={o.items[warehouseSplit]} fourS={ctx.fourSByCode[String(o.items[warehouseSplit].code||'').toUpperCase().replace(/[^A-Z0-9]/g,'')]} onCancel={()=>setWarehouseSplit(null)} onConfirm={parts=>{ splitItemAcrossWarehouses(warehouseSplit,parts); setWarehouseSplit(null); }}/>}
       {happyPrompt && <HappyCodeModal title="Happy Code" subtitle={(o.no||'')+' · '+(o.customer||'')} note='A Happy Code is required to mark this order "Installation Done" (Completed).' confirmLabel="Mark Installed" onCancel={()=>setHappyPrompt(false)} onConfirm={confirmInstallHappy}/>}
     </div>
   );
