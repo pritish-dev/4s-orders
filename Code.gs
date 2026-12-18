@@ -6817,7 +6817,8 @@ function _writeNormalizedTab(ss, tabName, items) {
 // Rules enforced HERE (not just in the app):
 //   • Only an ADMIN may create / edit / publish / delete a quiz.
 //   • A quiz can be started only while it is published and inside its window.
-//   • One attempt per person per quiz. The time allowed is 1 minute per question,
+//   • One attempt per person per quiz — except a practice quiz ('MULTIPLE ATTEMPTS'
+//     = YES, e.g. FAB ANALYSIS), which can be retaken; its best score counts. The time allowed is 1 minute per question,
 //     for the whole quiz, counted from the moment it was started on the server.
 //     A submission that arrives after that (plus a small network grace) scores 0.
 //   • Correct answers are never sent to a player before they have submitted.
@@ -6825,12 +6826,13 @@ var QUIZ_TAB      = 'QUIZ';
 var QUIZ_Q_TAB    = 'QUIZ QUESTIONS';
 var QUIZ_RES_TAB  = 'QUIZ RESULTS';
 var QUIZ_HEADERS  = ['QUIZ ID', 'TITLE', 'DESCRIPTION', 'STATUS', 'START', 'END', 'NO. OF QUESTIONS',
-                     'DURATION (MIN)', 'FINANCIAL YEAR', 'CREATED BY', 'CREATED AT', 'UPDATED BY', 'UPDATED AT'];
+                     'DURATION (MIN)', 'FINANCIAL YEAR', 'CREATED BY', 'CREATED AT', 'UPDATED BY', 'UPDATED AT',
+                     'MULTIPLE ATTEMPTS'];
 var QUIZ_Q_HEADERS = ['QUIZ ID', 'Q NO', 'QUESTION', 'OPTION A', 'OPTION B', 'OPTION C', 'OPTION D',
                       'CORRECT OPTION', 'EXPLANATION'];
 var QUIZ_RES_HEADERS = ['QUIZ ID', 'QUIZ TITLE', 'USERNAME', 'NAME', 'STARTED AT', 'DEADLINE', 'SUBMITTED AT',
                         'TIME TAKEN (SEC)', 'SCORE', 'TOTAL', 'PERCENT', 'STATUS', 'ANSWERS', 'FINANCIAL YEAR',
-                        'STARTED MS', 'DEADLINE MS'];
+                        'STARTED MS', 'DEADLINE MS', 'ATTEMPT'];
 var QUIZ_GRACE_MS = 90 * 1000;   // network allowance on top of the quiz timer
 var QUIZ_LETTERS  = ['A', 'B', 'C', 'D'];
 
@@ -6843,6 +6845,11 @@ function _quizSheet(ss, name, headers) {
     try { sh.getRange(1, 1, 1, headers.length).setFontWeight('bold'); sh.setFrozenRows(1); } catch (e) {}
   }
   return sh;
+}
+// Older tabs were created before a column was added — write any missing header.
+function _quizEnsureHeaders(sh, headers) {
+  var have = sh.getRange(1, 1, 1, headers.length).getValues()[0];
+  for (var i = 0; i < headers.length; i++) if (!String(have[i] || '').trim()) sh.getRange(1, i + 1).setValue(headers[i]).setFontWeight('bold');
 }
 function _quizRows(sh, ncol) {
   var last = sh.getLastRow();
@@ -6877,7 +6884,8 @@ function _quizList(ss) {
       status: String(r[3] || 'draft').trim().toLowerCase() === 'published' ? 'published' : 'draft',
       startAt: _quizFmt(startMs), endAt: _quizFmt(endMs), startMs: startMs, endMs: endMs,
       qCount: Number(r[6]) || 0, durationMin: Number(r[7]) || Number(r[6]) || 0,
-      fy: String(r[8] || '').trim() || _quizFY(startMs)
+      fy: String(r[8] || '').trim() || _quizFY(startMs),
+      multi: String(r[13] || '').trim().toUpperCase() === 'YES'   // practice quiz: retakes allowed
     };
   });
 }
@@ -6903,7 +6911,7 @@ function _quizResults(ss) {
              name: String(r[3] || '').trim(), submittedAt: r[6] instanceof Date ? _quizFmtSec(r[6].getTime()) : String(r[6] || ''),
              timeSec: Number(r[7]) || 0, score: Number(r[8]) || 0, total: Number(r[9]) || 0,
              status: String(r[11] || '').trim().toUpperCase(), answers: String(r[12] || ''), fy: String(r[13] || '').trim(),
-             startedMs: Number(r[14]) || 0, deadlineMs: Number(r[15]) || 0 };
+             startedMs: Number(r[14]) || 0, deadlineMs: Number(r[15]) || 0, attempt: Number(r[16]) || 1 };
   }).filter(function (x) { return x.quizId && x.user; });
 }
 // Everyone who can sign in (active, not view-only) — they appear on the
@@ -6967,12 +6975,15 @@ function handleQuizData(p) {
     var now = Date.now();
     var visible = quizzes.filter(function (q) { return admin || q.status === 'published'; });
     visible.forEach(function (q) {
-      var mine = results.filter(function (r) { return r.quizId === q.id && r.user === me; })[0];
+      var all = results.filter(function (r) { return r.quizId === q.id && r.user === me; });
+      var mine = all[all.length - 1];   // latest attempt
       if (mine) {
         // An attempt whose timer ran out without a submission counts as 0.
         var expired = mine.status === 'IN PROGRESS' && mine.deadlineMs && now > mine.deadlineMs + QUIZ_GRACE_MS;
+        var best = 0;
+        all.forEach(function (r) { if (r.status === 'SUBMITTED' && r.score > best) best = r.score; });
         q.myAttempt = { status: expired ? 'TIME UP' : mine.status, score: mine.score, total: mine.total || q.qCount,
-                        deadlineMs: mine.deadlineMs, timeSec: mine.timeSec };
+                        deadlineMs: mine.deadlineMs, timeSec: mine.timeSec, attempts: all.length, best: best };
       }
       if (admin) q.questions = _quizQuestions(ss, q.id);
     });
@@ -7034,7 +7045,9 @@ function handleQuizSave(body) {
     var now = Date.now(), who = String(body.authName || body.by || '');
     var fy = _quizFY(startMs || now);
     var row = [id, title, String(qz.desc || '').trim(), status, _quizFmt(startMs), _quizFmt(endMs), qs.length, qs.length, fy,
-               existing ? existing[9] : who, existing ? existing[10] : _quizFmtSec(now), who, _quizFmtSec(now)];
+               existing ? existing[9] : who, existing ? existing[10] : _quizFmtSec(now), who, _quizFmtSec(now),
+               qz.multi ? 'YES' : 'NO'];
+    _quizEnsureHeaders(sh, QUIZ_HEADERS);
     if (rowIx > 0) sh.getRange(rowIx, 1, 1, row.length).setNumberFormat('@').setValues([row.map(String)]);
     else { var nr = sh.getLastRow() + 1; sh.getRange(nr, 1, 1, row.length).setNumberFormat('@').setValues([row.map(String)]); }
 
@@ -7077,7 +7090,11 @@ function handleQuizDelete(body) {
 }
 
 function _quizFind(ss, id) { return _quizList(ss).filter(function (q) { return q.id === id; })[0] || null; }
-function _quizMyResult(ss, id, me) { return _quizResults(ss).filter(function (r) { return r.quizId === id && r.user === me; })[0] || null; }
+// My LATEST attempt at a quiz (a practice quiz can have several).
+function _quizMyResult(ss, id, me) {
+  var all = _quizResults(ss).filter(function (r) { return r.quizId === id && r.user === me; });
+  return all.length ? all[all.length - 1] : null;
+}
 function _quizFinished(ss, quiz, res) {
   var qs = _quizQuestions(ss, quiz.id);
   var rv = _quizReview(qs, res.status === 'SUBMITTED' ? _quizParseAnswers(res.answers) : {});
@@ -7106,7 +7123,10 @@ function handleQuizStart(body) {
         rsh.getRange(res.row, 9, 1, 4).setValues([[0, res.total, 0, 'TIME UP']]);
         res.status = 'TIME UP';
       }
-      if (res.status !== 'IN PROGRESS') return _quizFinished(ss, quiz, res);
+      // A finished attempt: show it — unless this is a practice quiz and a retake was asked for.
+      if (res.status !== 'IN PROGRESS' && !(quiz.multi && body.retake)) return _quizFinished(ss, quiz, res);
+    }
+    if (res && res.status === 'IN PROGRESS') {
       var qs0 = _quizQuestions(ss, id);
       return { ok: true, done: false, title: quiz.title, deadlineMs: res.deadlineMs, serverNow: now,
                durationMin: quiz.durationMin, questions: qs0.map(_quizStrip) };
@@ -7117,7 +7137,8 @@ function handleQuizStart(body) {
     if (!qs.length) return { ok: false, error: 'This quiz has no questions.' };
     var deadline = now + qs.length * 60 * 1000;   // 1 minute per question, for the whole quiz
     var row = [id, quiz.title, me, String(body.authName || me), _quizFmtSec(now), _quizFmtSec(deadline), '', '', '', qs.length, '',
-               'IN PROGRESS', '', quiz.fy, now, deadline];
+               'IN PROGRESS', '', quiz.fy, now, deadline, res ? (res.attempt || 1) + 1 : 1];
+    _quizEnsureHeaders(rsh, QUIZ_RES_HEADERS);
     var nr = rsh.getLastRow() + 1;
     rsh.getRange(nr, 1, 1, row.length).setValues([row]);
     return { ok: true, done: false, title: quiz.title, deadlineMs: deadline, serverNow: now,
