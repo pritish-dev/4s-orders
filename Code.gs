@@ -31,7 +31,7 @@ var OPS_SHEET_ID    = '12RtOVqlOicoGlF2oLRBv3wB9eeludiz08AFKbhPcNqs';
 // CRM spreadsheet ("B2C FRANCHISE APP ORDER DETAILS 26-27") — one row per ordered item
 var CRM_SHEET_ID    = '1wFpK-WokcZB6k1vzG7B6JO5TdGHrUwdgvVm_-UQse54';
 var CRM_TAB_NAME    = 'B2C FRANCHISE APP ORDER DETAILS 26-27';
-var SCRIPT_VERSION  = 'v96';   // bump this whenever you redeploy
+var SCRIPT_VERSION  = 'v97';   // bump this whenever you redeploy
 // MIS_Daily tab (in the OPS sheet) — Godrej MIS committed-stock feed, imported by
 // the CRM dashboard (godrej-crm-streamlit) from the daily Godrej MIS e-mail.
 // Keyed by SO_NO (= the order's WON / Godrej SO number).
@@ -259,6 +259,7 @@ function doGet(e) {
       case 'goldenCustomers':result = handleGoldenCustomers();  break;
       case 'quizData':       result = handleQuizData(p);        break;
       case 'changeRequests': result = handleListChangeRequests(p); break;
+      case 'employees':      result = handleEmployees();        break;
       case 'debugPriceList': result = handleDebugPriceList();   break;
       default:               result = { ok: false, error: 'Unknown action: ' + (p.action || '(none)') };
     }
@@ -4592,6 +4593,76 @@ function _goldenOrderInfo(orderNo) {
     }
   }
   return info;
+}
+
+// ─── 4S Employees (OPS "Employee Details" tab) ────────────────────────────────
+// Headers: EMPLOYEE NAME | CONTACT NUMBER | DATE of BIRTH | DATE of JOINING | ROLE
+// Columns are matched by header (case/spacing-insensitive). Dates may be real
+// date cells or text ("15/03/1990", "15-Mar-1990", "1990-03-15"); the birthday
+// is returned as "DD/MM" so the app can match it against today (IST).
+var EMPLOYEE_TAB_NAMES = ['Employee Details', 'EMPLOYEE DETAILS', 'Employee details', 'Employee_Details', 'Employees'];
+
+function _empDate(v, tz) {
+  // → { dm: 'DD/MM', full: 'dd MMM yyyy' | '' }
+  if (v instanceof Date && !isNaN(v.getTime())) {
+    return { dm: Utilities.formatDate(v, tz, 'dd/MM'), full: Utilities.formatDate(v, tz, 'dd MMM yyyy') };
+  }
+  var s = String(v == null ? '' : v).trim();
+  if (!s) return { dm: '', full: '' };
+  var MON = { JAN:1, FEB:2, MAR:3, APR:4, MAY:5, JUN:6, JUL:7, AUG:8, SEP:9, OCT:10, NOV:11, DEC:12 };
+  var d = 0, m = 0, y = '', mt;
+  if ((mt = s.match(/^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})/))) { y = mt[1]; m = +mt[2]; d = +mt[3]; }
+  else if ((mt = s.match(/^(\d{1,2})[\/\-. ](\d{1,2})(?:[\/\-. ](\d{2,4}))?$/))) { d = +mt[1]; m = +mt[2]; y = mt[3] || ''; }
+  else if ((mt = s.match(/^(\d{1,2})(?:st|nd|rd|th)?[\/\-. ]+([A-Za-z]{3})[A-Za-z]*\.?(?:[\/\-., ]+(\d{2,4}))?$/))) { d = +mt[1]; m = MON[mt[2].toUpperCase()] || 0; y = mt[3] || ''; }
+  else if ((mt = s.match(/^([A-Za-z]{3})[A-Za-z]*\.?[\/\-. ]+(\d{1,2})(?:st|nd|rd|th)?(?:[\/\-., ]+(\d{2,4}))?$/))) { m = MON[mt[1].toUpperCase()] || 0; d = +mt[2]; y = mt[3] || ''; }
+  if (!(d >= 1 && d <= 31 && m >= 1 && m <= 12)) return { dm: '', full: s };
+  var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+  var names = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  if (y && y.length === 2) y = (+y > 30 ? '19' : '20') + y;
+  return { dm: pad(d) + '/' + pad(m), full: pad(d) + ' ' + names[m - 1] + (y ? ' ' + y : '') };
+}
+
+// GET: every employee from the OPS "Employee Details" tab.
+// Shape: { ok:true, employees:[{ name, phone, dob:'DD/MM', dobFull, doj, role }] }
+function handleEmployees() {
+  try {
+    var ss = _openOPS();
+    if (!ss) return { ok: false, error: 'Cannot open OPS sheet: ' + OPS_SHEET_ID };
+    var sh = null;
+    for (var n = 0; n < EMPLOYEE_TAB_NAMES.length; n++) { sh = ss.getSheetByName(EMPLOYEE_TAB_NAMES[n]); if (sh) break; }
+    if (!sh) {
+      var want = _crmKey('Employee Details');
+      ss.getSheets().forEach(function (x) { if (!sh && _crmKey(x.getName()) === want) sh = x; });
+    }
+    if (!sh) return { ok: true, employees: [], note: 'Add an "Employee Details" tab to the OPS sheet.' };
+    var rows = sh.getDataRange().getValues();
+    if (rows.length < 2) return { ok: true, employees: [] };
+    var tz = Session.getScriptTimeZone() || 'Asia/Kolkata';
+    var hdr = rows[0].map(function (h) { return String(h || '').trim(); });
+    var cName = _hdrKeyIdx(hdr, ['EMPLOYEE NAME', 'NAME', 'EMPLOYEE']);
+    var cPh   = _hdrKeyIdx(hdr, ['CONTACT NUMBER', 'CONTACT NO', 'CONTACT', 'PHONE', 'MOBILE', 'MOBILE NUMBER']);
+    var cDob  = _hdrKeyIdx(hdr, ['DATE OF BIRTH', 'DOB', 'BIRTHDAY', 'BIRTH DATE']);
+    var cDoj  = _hdrKeyIdx(hdr, ['DATE OF JOINING', 'DOJ', 'JOINING DATE']);
+    var cRole = _hdrKeyIdx(hdr, ['ROLE', 'DESIGNATION']);
+    if (cName < 0) cName = 0; if (cPh < 0) cPh = 1; if (cDob < 0) cDob = 2; if (cDoj < 0) cDoj = 3; if (cRole < 0) cRole = 4;
+    var out = [];
+    for (var i = 1; i < rows.length; i++) {
+      var r = rows[i];
+      var name = String(r[cName] == null ? '' : r[cName]).trim();
+      if (!name) continue;
+      var dob = _empDate(r[cDob], tz), doj = _empDate(r[cDoj], tz);
+      out.push({
+        name: name,
+        phone: String(r[cPh] == null ? '' : r[cPh]).replace(/\D/g, '').slice(-10),
+        dob: dob.dm, dobFull: dob.full,
+        doj: doj.full,
+        role: String(r[cRole] == null ? '' : r[cRole]).trim()
+      });
+    }
+    return { ok: true, employees: out, scriptVersion: SCRIPT_VERSION };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
 }
 
 // GET: every golden customer across all salespersons' tabs.

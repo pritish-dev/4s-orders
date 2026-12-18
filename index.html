@@ -3552,7 +3552,41 @@ function misForOrder(mis, o) {
 }
 // Build the notification feed from the current orders + MIS data. Each item has a
 // stable id so we only fire a native push once per event.
-function buildNotifications(orders, mis, user) {
+// ─── 4S EMPLOYEES (OPS "Employee Details") ────────────────────────────────────
+// Days from today (IST) to the employee's NEXT birthday (0 = today), from a
+// stored "DD/MM". null when the birthday is unknown. 29 Feb → 28 Feb off-leap.
+function empNextBirthday(dm){
+  const p = parseDayMonth(dm); if(!p.d || !p.m) return null;
+  const d = Number(p.d), m = Number(p.m);
+  if(!(d>=1 && d<=31 && m>=1 && m<=12)) return null;
+  const t = istTodayDate(), y = t.getFullYear();
+  const at = yr => new Date(yr, m-1, Math.min(d, new Date(yr, m, 0).getDate()));
+  let nx = at(y); if(nx.getTime() < t.getTime()) nx = at(y+1);
+  const iso = nx.getFullYear()+'-'+String(nx.getMonth()+1).padStart(2,'0')+'-'+String(nx.getDate()).padStart(2,'0');
+  return { days: Math.round((nx.getTime()-t.getTime())/86400000), iso };
+}
+function empBirthdayLabel(dm){
+  const p = parseDayMonth(dm); if(!p.d || !p.m) return '';
+  const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  return Number(p.d) + ' ' + (MON[Number(p.m)-1] || '');
+}
+// The pre-customised birthday wish sent to an employee on WhatsApp.
+function employeeBirthdayMessage(emp, senderName){
+  const first = String((emp && emp.name) || '').trim().split(/\s+/)[0] || 'there';
+  return 'Dear ' + first + ',\n\n' +
+    'Wishing you a very Happy Birthday! 🎂🎉🎈\n\n' +
+    'Thank you for all your hard work and the energy you bring to Team 4S every day. ' +
+    'May this year bring you great health, happiness, success and everything your heart desires. ' +
+    'Have a wonderful day and a fantastic year ahead! 🥳\n\n' +
+    'Warm wishes,\n' + (String(senderName||'').trim() || 'Team 4S Interiors') + '\n4S Interiors · interio by godrej, patia';
+}
+function openEmployeeBirthdayWA(emp, senderName){
+  const ph = _normPhone(emp && emp.phone);
+  const url = 'https://wa.me/' + (ph ? '91'+ph : '') + '?text=' + encodeURIComponent(employeeBirthdayMessage(emp, senderName));
+  try { window.open(url, '_blank'); } catch(e) {}
+}
+
+function buildNotifications(orders, mis, user, employees) {
   const out = [];
   (orders || []).forEach(o => {
     const m = misForOrder(mis, o);
@@ -3643,8 +3677,21 @@ function buildNotifications(orders, mis, user) {
       });
     });
   }
+  // 5) 4S team birthdays (OPS "Employee Details") — today's birthdays, for
+  // everyone on the team, with a nudge to send the WhatsApp wish from Me › 4S Employees.
+  (employees||[]).forEach(emp => {
+    const nb = empNextBirthday(emp && emp.dob);
+    if (!nb || nb.days !== 0) return;
+    out.push({
+      id: 'empbday|' + String(emp.name||'') + '|' + (emp.phone||'') + '|' + nb.iso,
+      kind: 'empbday', tone: 'green', orderNo: '', order: null,
+      title: '🎂 ' + (emp.name || 'A team member') + "'s birthday is today!",
+      body: (emp.role ? emp.role + ' · ' : '') + 'Send a WhatsApp wish from Me › 4S Employees',
+      sortDate: nb.iso,
+    });
+  });
   // Overdue first, then follow-ups, then soonest; committed notices interleave by date.
-  const rank = { neworder: -2, occasion: -1, overdue: 0, followup: 1, soon: 2, mis: 3 };
+  const rank = { empbday: -3, neworder: -2, occasion: -1, overdue: 0, followup: 1, soon: 2, mis: 3 };
   out.sort((a, b) => (rank[a.kind] - rank[b.kind]) || String(a.sortDate).localeCompare(String(b.sortDate)));
   return out;
 }
@@ -3747,6 +3794,10 @@ function App() {
   // added to their order's salesperson's tab via the ⭐ button on the order.
   const [goldenList, setGoldenList] = useState(() => { try { const v = JSON.parse(localStorage.getItem('4s_golden_list')||'[]'); return Array.isArray(v) ? v : []; } catch { return []; } });
   const [goldenLoading, setGoldenLoading] = useState(false);
+  // 4S team — OPS "Employee Details" (name, contact, DOB "DD/MM", DOJ, role).
+  // Drives the team-birthday notification and Me › 4S Employees.
+  const [employees, setEmployees] = useState(() => { try { const v = JSON.parse(localStorage.getItem('4s_employees')||'[]'); return Array.isArray(v) ? v : []; } catch { return []; } });
+  const [employeesLoading, setEmployeesLoading] = useState(false);
   const goldenCustomers = React.useMemo(() => {
     const m = {};
     (goldenList||[]).forEach(g => { const ph = _normPhone(g && g.phone); if (ph) m[ph] = g; });
@@ -3855,6 +3906,7 @@ function App() {
     loadContactTags({ silent: true });
     loadOffersSent();
     loadGoldenCustomers({ silent: true });
+    loadEmployees({ silent: true });
     loadChangeRequests();
   }, [user]);
 
@@ -3878,6 +3930,7 @@ function App() {
       loadOrders();
       loadOffersSent();
       loadGoldenCustomers({ silent: true });
+      loadEmployees({ silent: true });
       loadChangeRequests();
       loadPriceListItems(false, true)   // skip local cache, use shared server cache
         .then(pi => {
@@ -4337,6 +4390,19 @@ function App() {
   // ── Golden customers ───────────────────────────────────────────────────────
   // Every salesperson's "Golden customer list <SALES PERSON>" tab, as one list.
   // Merged with the local list so an optimistic mark survives a slow sync.
+  async function loadEmployees(opts) {
+    if (!(opts && opts.silent)) setEmployeesLoading(true);
+    try {
+      const res = await apiGet('employees', {}, 30000, 2);
+      if (res && res.ok && Array.isArray(res.employees)) {
+        setEmployees(res.employees);
+        try { localStorage.setItem('4s_employees', JSON.stringify(res.employees)); } catch(e) {}
+        return true;
+      }
+    } catch(e) { /* offline / backend not deployed yet — keep the local cache */ }
+    finally { if (!(opts && opts.silent)) setEmployeesLoading(false); }
+    return false;
+  }
   async function loadGoldenCustomers(opts) {
     if (!(opts && opts.silent)) setGoldenLoading(true);
     try {
@@ -4670,14 +4736,14 @@ function App() {
   }
 
   // ── Notification feed (MIS committed + delivery deadlines) ────────────────
-  const notifications = React.useMemo(() => buildNotifications(orders, mis, user), [orders, mis, user]);
+  const notifications = React.useMemo(() => buildNotifications(orders, mis, user, employees), [orders, mis, user, employees]);
   const [seenNotifs, setSeenNotifs] = useState(() => { try { return JSON.parse(localStorage.getItem('4s_notif_seen')||'[]'); } catch { return []; } });
   const unreadCount = notifications.filter(n => !seenNotifs.includes(n.id)).length;
   const markNotifsSeen = useCallback(() => {
-    const ids = buildNotifications(orders, mis, user).map(n => n.id);
+    const ids = buildNotifications(orders, mis, user, employees).map(n => n.id);
     setSeenNotifs(ids);
     localStorage.setItem('4s_notif_seen', JSON.stringify(ids));
-  }, [orders, mis, user]);
+  }, [orders, mis, user, employees]);
 
   // Ring the bell when the unread count goes up (a genuinely new alert). The
   // initial value is skipped so it doesn't chime just for pre-existing alerts.
@@ -4781,6 +4847,7 @@ function App() {
     gmbPhones, ldmPhones, contactTagsLoading, loadContactTags,
     offersSent, loadOffersSent, doMarkOfferSent, doResetOffersSent,
     goldenList, goldenCustomers, goldenLoading, loadGoldenCustomers, doMarkGoldenCustomer,
+    employees, employeesLoading, loadEmployees,
     offerEndDate, doSaveOfferConfig, doFetchSweetenerEmail,
     changeRequests, loadChangeRequests, doRequestOrderChange, doReviewOrderChange };
 
@@ -4801,6 +4868,7 @@ function App() {
     notifs:  <NotificationsScreen ctx={ctx}/>,
     settings:<SettingsScreen ctx={ctx}/>,
     salessupport:<SalesSupportScreen ctx={ctx}/>,
+    employees: <EmployeesScreen ctx={ctx}/>,
     reports: <ReportsScreen ctx={ctx}/>,
     collect: <CollectiblesScreen ctx={ctx}/>,
     league:  <LeagueScreen ctx={ctx}/>,
@@ -15570,6 +15638,68 @@ function SSDeptCard({ dept, showToast }) {
   );
 }
 
+function EmployeesScreen({ctx}) {
+  const { nav, user, employees, employeesLoading, loadEmployees } = ctx;
+  useEffect(()=>{ loadEmployees(); },[]);
+  const list = (employees||[]).map(e=>({ e, nb: empNextBirthday(e.dob) }))
+    .sort((a,b)=> (a.nb?a.nb.days:9999) - (b.nb?b.nb.days:9999) || String(a.e.name).localeCompare(String(b.e.name)));
+  const todayCount = list.filter(x=>x.nb && x.nb.days===0).length;
+  const sender = (user && user.name) || '';
+  return (
+    <div className="screen">
+      <div style={{flexShrink:0, background:'#fff', borderBottom:`1px solid ${T.line}`}}>
+        <div style={{display:'flex', alignItems:'center', gap:8, padding:'12px 14px 12px'}}>
+          <button onClick={()=>nav('settings')} title="Back" style={{width:32, height:32, flexShrink:0, borderRadius:6, background:'#fff', border:`1px solid ${T.line}`, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer'}}>{Icon.back()}</button>
+          <div style={{flex:1, minWidth:0}}>
+            <div style={{fontSize:11, color:T.ink4, fontFamily:T.mono, letterSpacing:1}}>TEAM · BIRTHDAYS</div>
+            <div style={{fontSize:20, fontWeight:800, letterSpacing:-0.5}}>4S Employees</div>
+          </div>
+          <button onClick={()=>loadEmployees()} title="Refresh" style={{width:32,height:32,flexShrink:0,borderRadius:6,background:'#fff',border:`1px solid ${T.line}`,display:'flex',alignItems:'center',justifyContent:'center',cursor:'pointer'}}>{employeesLoading?<Spinner size={14}/>:Icon.refresh(T.ink2,16)}</button>
+        </div>
+      </div>
+      <div className="scroll" style={{background:T.paper}}>
+        {todayCount>0 && (
+          <div style={{margin:'14px 18px 0', padding:'10px 12px', background:T.greenSoft, border:`1px solid ${T.greenLine}`, borderRadius:8, fontSize:12.5, color:T.green, fontWeight:700, lineHeight:1.5}}>
+            🎉 {todayCount} birthday{todayCount>1?'s':''} today — tap the WhatsApp button to send a wish.
+          </div>
+        )}
+        <div style={{padding:'14px 18px 8px'}}>
+          <div style={{background:'#fff', border:`1px solid ${T.line}`, borderRadius:12, overflow:'hidden'}}>
+            {list.length===0 && (
+              <div style={{padding:'28px 16px', textAlign:'center', fontSize:12.5, color:T.ink4}}>
+                {employeesLoading ? 'Loading…' : 'No employees found in the OPS “Employee Details” tab.'}
+              </div>
+            )}
+            {list.map(({e, nb}, i)=>{
+              const isToday = nb && nb.days===0;
+              const when = !nb ? 'Birthday not set' : isToday ? 'Today 🎂' : nb.days===1 ? 'Tomorrow' : 'in ' + nb.days + ' days';
+              return (
+                <div key={i} style={{display:'flex', alignItems:'center', gap:10, padding:'12px 14px', borderBottom: i<list.length-1?`1px solid ${T.line}`:'none', background: isToday?T.greenSoft:'#fff', borderLeft:`3px solid ${isToday?T.green:'transparent'}`}}>
+                  <div style={{flex:1, minWidth:0}}>
+                    <div style={{fontSize:14, fontWeight:700, color:T.ink, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{e.name}</div>
+                    <div style={{fontSize:11.5, color:isToday?T.green:T.ink3, marginTop:2, fontWeight:isToday?700:500}}>
+                      🎂 {empBirthdayLabel(e.dob) || '—'}{nb ? ' · ' + when : ''}
+                    </div>
+                  </div>
+                  <button onClick={()=>openEmployeeBirthdayWA(e, sender)} title={'Send birthday wish to '+e.name+' on WhatsApp'}
+                    style={{display:'inline-flex', alignItems:'center', gap:6, height:34, padding:'0 12px', flexShrink:0, borderRadius:7, border:'none', background:'#25d366', color:'#fff', fontSize:12, fontWeight:700, cursor:'pointer'}}>
+                    {Icon.whatsapp('#fff',15)}<span>Wish</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        <div style={{padding:'0 18px', textAlign:'center', fontSize:10, color:T.ink4, fontFamily:T.mono, lineHeight:1.6}}>
+          Source: OPS sheet · “Employee Details”
+        </div>
+        <div style={{height:24}}/>
+      </div>
+      <BottomNav screen="settings" nav={nav}/>
+    </div>
+  );
+}
+
 function SalesSupportScreen({ctx}) {
   const { nav, showToast } = ctx;
   const ccEmails = SS_CC.map(c=>c.email).filter(Boolean).join('; ');
@@ -15648,6 +15778,7 @@ function NotificationsScreen({ctx}) {
   const committedCount = misList.filter(m=>m.committed).length;
 
   const groups = [
+    {kind:'empbday',  label:'4S team birthdays', icon:<span style={{fontSize:15,lineHeight:'15px'}}>🎂</span>, tone:T.green, soft:T.greenSoft},
     {kind:'neworder', label:'New orders placed', icon:<span style={{fontSize:15,lineHeight:'15px'}}>🎉</span>, tone:T.green, soft:T.greenSoft},
     {kind:'occasion', label:'Customer birthdays & anniversaries', icon:<span style={{fontSize:15,lineHeight:'15px'}}>🎂</span>, tone:T.green, soft:T.greenSoft},
     {kind:'overdue',  label:'Overdue deliveries', icon:Icon.clock(T.bad,16), tone:T.bad, soft:T.badSoft||'#fdecec'},
@@ -15734,7 +15865,7 @@ function NotificationsScreen({ctx}) {
               </div>
               <div style={{background:'#fff',borderTop:`1px solid ${T.line}`,borderBottom:`1px solid ${T.line}`}}>
                 {items.map((n,i)=>(
-                  <div key={n.id} onClick={()=> n.kind==='occasion' ? nav('mycustomers') : openOrder(n.order)} style={{display:'flex',gap:10,padding:'11px 16px',alignItems:'flex-start',borderBottom:i<items.length-1?`1px solid ${T.line}`:'none',cursor:'pointer',borderLeft:`3px solid ${g.tone}`}}>
+                  <div key={n.id} onClick={()=> n.kind==='empbday' ? nav('employees') : n.kind==='occasion' ? nav('mycustomers') : openOrder(n.order)} style={{display:'flex',gap:10,padding:'11px 16px',alignItems:'flex-start',borderBottom:i<items.length-1?`1px solid ${T.line}`:'none',cursor:'pointer',borderLeft:`3px solid ${g.tone}`}}>
                     <div style={{flex:1,minWidth:0}}>
                       <div style={{fontSize:13,fontWeight:700,color:T.ink}}>{n.title}</div>
                       <div style={{fontSize:11.5,color:T.ink3,marginTop:2,lineHeight:1.45}}>{n.body}</div>
@@ -15832,7 +15963,7 @@ function PartialDeliveryModal({order, onCancel, onConfirm}) {
 
 // ─── Settings ────────────────────────────────────────────────
 function SettingsScreen({ctx}) {
-  const {user,syncedAt,priceSyncedAt,priceSyncError,priceItems,nav,syncStock,syncFourSStock,syncGifts,syncPriceList,doSignOut,showToast,loading} = ctx;
+  const {user,syncedAt,priceSyncedAt,priceSyncError,priceItems,nav,syncStock,syncFourSStock,syncGifts,syncPriceList,doSignOut,showToast,loading,employees} = ctx;
   const [apiUrl,setApiUrl]         = useState(localStorage.getItem('4s_api_url')||'');
   const [pingResult,setPingResult] = useState(null);
   const [pinging,setPinging]       = useState(false);
@@ -15986,6 +16117,19 @@ function SettingsScreen({ctx}) {
             <div style={{flex:1,minWidth:0}}>
               <div style={{fontSize:15,fontWeight:700,letterSpacing:-0.3}}>Sales Support System</div>
               <div style={{fontSize:11.5,color:T.ink3,marginTop:2,lineHeight:1.45}}>Who to contact &amp; how to escalate — CST · Logistics · Spare · Service</div>
+            </div>
+            <div style={{transform:'rotate(180deg)',flexShrink:0,opacity:0.5}}>{Icon.back(T.ink3,18)}</div>
+          </div>
+        </div>
+
+        {/* ── 4S Employees — team birthdays + WhatsApp wish ── */}
+        <div style={{padding:'10px 18px 4px'}}>
+          <div style={{fontSize:10,color:T.ink4,fontWeight:700,letterSpacing:1.2,marginBottom:6}}>TEAM</div>
+          <div onClick={()=>nav('employees')} role="button" style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,padding:'14px',display:'flex',alignItems:'center',gap:12,cursor:'pointer'}}>
+            <div style={{width:40,height:40,flexShrink:0,borderRadius:9,background:T.green,color:'#fff',display:'flex',alignItems:'center',justifyContent:'center',fontSize:20}}>🎂</div>
+            <div style={{flex:1,minWidth:0}}>
+              <div style={{fontSize:15,fontWeight:700,letterSpacing:-0.3}}>4S Employees</div>
+              <div style={{fontSize:11.5,color:T.ink3,marginTop:2,lineHeight:1.45}}>{(()=>{ const n=(employees||[]).filter(e=>{const b=empNextBirthday(e.dob); return b&&b.days===0;}).length; return n ? ('🎉 '+n+' birthday'+(n>1?'s':'')+' today — send a wish') : 'Team birthdays · send a WhatsApp wish'; })()}</div>
             </div>
             <div style={{transform:'rotate(180deg)',flexShrink:0,opacity:0.5}}>{Icon.back(T.ink3,18)}</div>
           </div>
