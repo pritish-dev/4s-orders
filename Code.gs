@@ -329,6 +329,7 @@ function doPost(e) {
       case 'quizDelete':      result = handleQuizDelete(body);        break;
       case 'quizStart':       result = handleQuizStart(body);         break;
       case 'quizSubmit':      result = handleQuizSubmit(body);        break;
+      case 'quizPause':       result = handleQuizPause(body);         break;
       case 'requestOrderChange': result = handleRequestOrderChange(body); break;
       case 'reviewOrderChange':  result = handleReviewOrderChange(body);  break;
       default:                result = { ok: false, error: 'Unknown action: ' + body.action };
@@ -6903,7 +6904,7 @@ var QUIZ_Q_HEADERS = ['QUIZ ID', 'Q NO', 'QUESTION', 'OPTION A', 'OPTION B', 'OP
                       'CORRECT OPTION', 'EXPLANATION'];
 var QUIZ_RES_HEADERS = ['QUIZ ID', 'QUIZ TITLE', 'USERNAME', 'NAME', 'STARTED AT', 'DEADLINE', 'SUBMITTED AT',
                         'TIME TAKEN (SEC)', 'SCORE', 'TOTAL', 'PERCENT', 'STATUS', 'ANSWERS', 'FINANCIAL YEAR',
-                        'STARTED MS', 'DEADLINE MS', 'ATTEMPT'];
+                        'STARTED MS', 'DEADLINE MS', 'ATTEMPT', 'PAUSED TIME LEFT (MS)', 'PAUSED PROGRESS'];
 var QUIZ_GRACE_MS = 90 * 1000;   // network allowance on top of the quiz timer
 var QUIZ_LETTERS  = ['A', 'B', 'C', 'D'];
 
@@ -6919,13 +6920,15 @@ function _quizSheet(ss, name, headers) {
 }
 // Older tabs were created before a column was added — write any missing header.
 function _quizEnsureHeaders(sh, headers) {
+  var maxC = sh.getMaxColumns();
+  if (maxC < headers.length) sh.insertColumnsAfter(maxC, headers.length - maxC);
   var have = sh.getRange(1, 1, 1, headers.length).getValues()[0];
   for (var i = 0; i < headers.length; i++) if (!String(have[i] || '').trim()) sh.getRange(1, i + 1).setValue(headers[i]).setFontWeight('bold');
 }
 function _quizRows(sh, ncol) {
   var last = sh.getLastRow();
   if (last < 2) return [];
-  return sh.getRange(2, 1, last - 1, ncol).getValues();
+  return sh.getRange(2, 1, last - 1, Math.min(ncol, sh.getMaxColumns())).getValues();
 }
 // "yyyy-MM-dd HH:mm" (IST) ⇄ epoch ms. Accepts a Date cell too.
 function _quizParse(v) {
@@ -6983,7 +6986,8 @@ function _quizResults(ss) {
              name: String(r[3] || '').trim(), submittedAt: r[6] instanceof Date ? _quizFmtSec(r[6].getTime()) : String(r[6] || ''),
              timeSec: Number(r[7]) || 0, score: Number(r[8]) || 0, total: Number(r[9]) || 0,
              status: String(r[11] || '').trim().toUpperCase(), answers: String(r[12] || ''), fy: String(r[13] || '').trim(),
-             startedMs: Number(r[14]) || 0, deadlineMs: Number(r[15]) || 0, attempt: Number(r[16]) || 1 };
+             startedMs: Number(r[14]) || 0, deadlineMs: Number(r[15]) || 0, attempt: Number(r[16]) || 1,
+             remainingMs: Number(r[17]) || 0, progress: _quizParseProgress(r[18]) };
   }).filter(function (x) { return x.quizId && x.user; });
 }
 // Everyone who can sign in (active, not view-only) — they appear on the
@@ -7023,6 +7027,69 @@ function _quizReview(questions, answers) {
   });
   return { score: score, total: questions.length, review: review };
 }
+// Pause / continue. A player may pause an attempt: the timer stops (time left is
+// kept in PAUSED TIME LEFT) and their answers + current question are saved in
+// PAUSED PROGRESS, so they continue from that question — on any device. On
+// continue the deadline becomes now + the time left. A paused attempt whose quiz
+// has closed is graded on the answers saved when it was paused.
+function _quizParseProgress(v) {   // '{"answers":{"1":2},"idx":3}' → { answers, idx }
+  try { var o = JSON.parse(String(v || '') || 'null'); if (o && typeof o === 'object') return { answers: o.answers || {}, idx: Number(o.idx) || 0 }; } catch (e) {}
+  return null;
+}
+function _quizCleanAnswers(qs, raw) {   // keep only valid option indexes, keyed by Q NO
+  var answers = {}; raw = raw || {};
+  qs.forEach(function (q) {
+    var v = raw[String(q.no)];
+    if (v !== undefined && v !== null && v !== '' && Number(v) >= 0 && Number(v) <= 3) answers[String(q.no)] = Number(v);
+  });
+  return answers;
+}
+// Grade an attempt and write it as SUBMITTED. timeSec = time actually used (pauses excluded).
+function _quizGradeRow(rsh, res, qs, answers, now, timeSec) {
+  var rv = _quizReview(qs, answers);
+  var ansStr = qs.map(function (q) { var a = answers[String(q.no)]; return q.no + ':' + (a >= 0 ? QUIZ_LETTERS[a] : '-'); }).join(' | ');
+  var pct = qs.length ? Math.round(rv.score * 1000 / qs.length) / 10 : 0;
+  rsh.getRange(res.row, 7, 1, 7).setValues([[_quizFmtSec(now), timeSec, rv.score, qs.length, pct, 'SUBMITTED', ansStr]]);
+  if (res.remainingMs || res.progress) rsh.getRange(res.row, 18, 1, 2).setValues([['', '']]);   // clear pause data
+  res.status = 'SUBMITTED'; res.score = rv.score; res.total = qs.length; res.timeSec = timeSec; res.answers = ansStr;
+  return rv;
+}
+function _quizUsedSec(qs, leftMs) { return Math.max(0, Math.round((qs.length * 60 * 1000 - Math.max(0, leftMs)) / 1000)); }
+// A paused attempt that can no longer be continued (quiz closed / being deleted): grade it.
+function _quizClosePaused(ss, rsh, quizId, res, now) {
+  var qs = _quizQuestions(ss, quizId);
+  var prog = res.progress || { answers: {} };
+  _quizGradeRow(rsh, res, qs, _quizCleanAnswers(qs, prog.answers), now, _quizUsedSec(qs, res.remainingMs));
+}
+
+// POST quizPause: stop my timer and save where I am. body: { id, answers:{no:idx}, idx }
+function handleQuizPause(body) {
+  var id = String((body && body.id) || '').trim();
+  var me = String((body && body.by) || '').toLowerCase().trim();
+  if (!id || !me) return { ok: false, error: 'Please sign in again.' };
+  var lock = LockService.getScriptLock(), haveLock = false;
+  try { haveLock = lock.tryLock(20000); } catch (e) {}
+  try {
+    var ss = _openOPS();
+    if (!ss) return { ok: false, error: 'Cannot open OPS sheet' };
+    var quiz = _quizFind(ss, id);
+    if (!quiz || quiz.status !== 'published') return { ok: false, error: 'This quiz is not available.' };
+    var res = _quizMyResult(ss, id, me);
+    if (!res || (res.status !== 'IN PROGRESS' && res.status !== 'PAUSED')) return { ok: false, error: 'There is no running attempt to pause.' };
+    var now = Date.now();
+    var qs = _quizQuestions(ss, id);
+    var rsh = ss.getSheetByName(QUIZ_RES_TAB);
+    _quizEnsureHeaders(rsh, QUIZ_RES_HEADERS);
+    var left = res.status === 'PAUSED' ? res.remainingMs : res.deadlineMs - now;
+    if (left <= 0) return { ok: false, error: 'Time is up — the quiz can no longer be paused.' };
+    var prog = JSON.stringify({ answers: _quizCleanAnswers(qs, body.answers), idx: Math.max(0, Math.min(qs.length - 1, Number(body.idx) || 0)) });
+    rsh.getRange(res.row, 12).setValue('PAUSED');
+    rsh.getRange(res.row, 18, 1, 2).setValues([[left, prog]]);
+    return { ok: true, paused: true, remainingMs: left };
+  } catch (e) { return { ok: false, error: e.message }; }
+  finally { if (haveLock) try { lock.releaseLock(); } catch (e) {} }
+}
+
 function _quizParseAnswers(s) {   // "1:B | 2:C" → { "1":1, "2":2 }
   var out = {};
   String(s || '').split('|').forEach(function (p) {
@@ -7056,7 +7123,8 @@ function handleQuizData(p) {
         var best = 0;
         all.forEach(function (r) { if (r.status === 'SUBMITTED' && r.score > best) best = r.score; });
         q.myAttempt = { status: expired ? 'TIME UP' : mine.status, score: mine.score, total: mine.total || q.qCount,
-                        deadlineMs: mine.deadlineMs, timeSec: mine.timeSec, attempts: all.length, best: best };
+                        deadlineMs: mine.deadlineMs, timeSec: mine.timeSec, attempts: all.length, best: best,
+                        remainingMs: mine.status === 'PAUSED' ? mine.remainingMs : 0 };
       }
       if (admin) q.questions = _quizQuestions(ss, q.id);
     });
@@ -7161,7 +7229,10 @@ function handleQuizDelete(body) {
     var now = Date.now();
     if (quiz.status === 'published' && !(quiz.endMs && now > quiz.endMs))
       return { ok: false, error: 'This quiz is not over yet (ends ' + quiz.endAt + '). Unpublish it or wait till it ends.' };
-    var attempts = _quizResults(ss).filter(function (r) { return r.quizId === id; }).length;
+    var allRes = _quizResults(ss).filter(function (r) { return r.quizId === id; });
+    var attempts = allRes.length;
+    var rshD = ss.getSheetByName(QUIZ_RES_TAB);
+    allRes.forEach(function (r) { if (r.status === 'PAUSED') _quizClosePaused(ss, rshD, id, r, now); });   // grade before the questions go
     var qsh = ss.getSheetByName(QUIZ_Q_TAB);
     if (qsh) {
       var qrows = _quizRows(qsh, 1);
@@ -7209,11 +7280,26 @@ function handleQuizStart(body) {
     if (!quiz || quiz.status === 'draft') return { ok: false, error: 'This quiz is not available.' };
     var now = Date.now();
     var res = _quizMyResult(ss, id, me);
+    var rsh = _quizSheet(ss, QUIZ_RES_TAB, QUIZ_RES_HEADERS);
+    if (res && res.status === 'PAUSED') {
+      if (quiz.status === 'published' && now <= quiz.endMs && res.remainingMs > 0) {
+        // Continue: the clock restarts with the time that was left.
+        var dl = now + res.remainingMs;
+        _quizEnsureHeaders(rsh, QUIZ_RES_HEADERS);
+        rsh.getRange(res.row, 6).setValue(_quizFmtSec(dl));
+        rsh.getRange(res.row, 12).setValue('IN PROGRESS');
+        rsh.getRange(res.row, 16).setValue(dl);
+        rsh.getRange(res.row, 18).setValue('');   // PAUSED PROGRESS stays until submit, for a later pause
+        var qsP = _quizQuestions(ss, id);
+        return { ok: true, done: false, title: quiz.title, deadlineMs: dl, serverNow: now, durationMin: quiz.durationMin,
+                 questions: qsP.map(_quizStrip), progress: res.progress || null, resumed: true };
+      }
+      if (quiz.status !== 'deleted') { _quizClosePaused(ss, rsh, id, res, now); return _quizFinished(ss, quiz, res); }
+    }
     if (quiz.status === 'deleted') {   // over and its questions removed — only my result can be viewed
       if (res && res.status !== 'IN PROGRESS') return _quizFinished(ss, quiz, res);
       return { ok: false, error: 'This quiz is over.' };
     }
-    var rsh = _quizSheet(ss, QUIZ_RES_TAB, QUIZ_RES_HEADERS);
     if (res) {
       if (res.status === 'IN PROGRESS' && now > res.deadlineMs + QUIZ_GRACE_MS) {
         rsh.getRange(res.row, 9, 1, 4).setValues([[0, res.total, 0, 'TIME UP']]);
@@ -7225,7 +7311,7 @@ function handleQuizStart(body) {
     if (res && res.status === 'IN PROGRESS') {
       var qs0 = _quizQuestions(ss, id);
       return { ok: true, done: false, title: quiz.title, deadlineMs: res.deadlineMs, serverNow: now,
-               durationMin: quiz.durationMin, questions: qs0.map(_quizStrip) };
+               durationMin: quiz.durationMin, questions: qs0.map(_quizStrip), progress: res.progress || null };
     }
     if (now < quiz.startMs) return { ok: false, error: 'This quiz opens on ' + quiz.startAt + '.' };
     if (now > quiz.endMs) return { ok: false, error: 'This quiz closed on ' + quiz.endAt + '.' };
@@ -7257,25 +7343,19 @@ function handleQuizSubmit(body) {
     if (!quiz) return { ok: false, error: 'This quiz is not available.' };
     var res = _quizMyResult(ss, id, me);
     if (!res) return { ok: false, error: 'Start the quiz first.' };
-    if (res.status !== 'IN PROGRESS') return _quizFinished(ss, quiz, res);
+    var paused = res.status === 'PAUSED';
+    if (res.status !== 'IN PROGRESS' && !paused) return _quizFinished(ss, quiz, res);
     var rsh = ss.getSheetByName(QUIZ_RES_TAB);
     var now = Date.now();
     var qs = _quizQuestions(ss, id);
-    if (now > res.deadlineMs + QUIZ_GRACE_MS) {
+    if (!paused && now > res.deadlineMs + QUIZ_GRACE_MS) {
       rsh.getRange(res.row, 7, 1, 6).setValues([[_quizFmtSec(now), '', 0, qs.length, 0, 'TIME UP']]);
       res.status = 'TIME UP';
       return _quizFinished(ss, quiz, res);
     }
-    var raw = (body && body.answers) || {}, answers = {};
-    qs.forEach(function (q) {
-      var v = raw[String(q.no)];
-      if (v !== undefined && v !== null && v !== '' && Number(v) >= 0 && Number(v) <= 3) answers[String(q.no)] = Number(v);
-    });
-    var rv = _quizReview(qs, answers);
-    var timeSec = Math.max(0, Math.round((Math.min(now, res.deadlineMs) - res.startedMs) / 1000));
-    var ansStr = qs.map(function (q) { var a = answers[String(q.no)]; return q.no + ':' + (a >= 0 ? QUIZ_LETTERS[a] : '-'); }).join(' | ');
-    var pct = qs.length ? Math.round(rv.score * 1000 / qs.length) / 10 : 0;
-    rsh.getRange(res.row, 7, 1, 7).setValues([[_quizFmtSec(now), timeSec, rv.score, qs.length, pct, 'SUBMITTED', ansStr]]);
+    var answers = _quizCleanAnswers(qs, (body && body.answers) || {});
+    var timeSec = _quizUsedSec(qs, paused ? res.remainingMs : res.deadlineMs - now);
+    var rv = _quizGradeRow(rsh, res, qs, answers, now, timeSec);
     return { ok: true, done: true, status: 'SUBMITTED', score: rv.score, total: qs.length, timeSec: timeSec,
              review: rv.review, title: quiz.title, attempt: res.attempt || 1 };
   } catch (e) { return { ok: false, error: e.message }; }

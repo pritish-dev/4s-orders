@@ -1,0 +1,4625 @@
+{
+"_note": "Extra Feature→Advantage→Benefit sets per catalogue product (sets 2 and 3; set 1 is the \"fab\" line in catalog.json). Key: room|sub|name, \"#n\" for a repeated name. Used by the FAB ANALYSIS quiz.",
+"p": {
+"Dining|Glass Top Table|Salt & Pepper Dining Table": [
+[
+"Extends from 4 to 6 seats in one step",
+"Table grows when guests arrive",
+"No need for a second table at parties"
+],
+[
+"Comes with matching Tuscany NX chairs",
+"Table and chairs match out of the box",
+"Complete dining set in one purchase"
+]
+],
+"Dining|Glass Top Table|Atlas Dining Table": [
+[
+"Tempered glass top",
+"Toughened glass is strong for daily use",
+"Safe, long-lasting dining surface"
+],
+[
+"Chrome steel frame",
+"Strong frame with a shiny modern finish",
+"Looks stylish for years in urban homes"
+]
+],
+"Dining|Glass Top Table|Quenie Dining Table": [
+[
+"Strong understructure",
+"Table stays steady under daily use",
+"Durable, wobble-free family meals"
+],
+[
+"Tall angular backrest on plush cushioned chairs",
+"Back is supported through the meal",
+"Relaxed, comfortable dining for 6"
+]
+],
+"Dining|Glass Top Table|Classy Dining Table": [
+[
+"End-placed legs",
+"Legs are out of the way of the seats",
+"Everyone sits with free legroom"
+],
+[
+"Thick rubberwood base",
+"Solid wooden support under the glass",
+"Stable, durable table for daily use"
+]
+],
+"Dining|Glass Top Table|Kyle V2 Dining Table": [
+[
+"Rounded edges",
+"No sharp corners on the table",
+"Safe for kids and elders"
+],
+[
+"Knockdown construction",
+"Table comes apart and goes back together easily",
+"Easy to move and set up in a new home"
+]
+],
+"Dining|Glass Top Table|Trento 46 Dining Table": [
+[
+"Auto Twist extension",
+"Opens from 4 to 6 seats with a twist",
+"Extra seats ready in seconds"
+],
+[
+"Rounded corners",
+"No sharp edges to bump into",
+"Safe for families with children"
+]
+],
+"Dining|Glass Top Table|Luxus 68 Dining Table": [
+[
+"Manual butterfly extension",
+"Leaf folds out to go from 6 to 8 seats",
+"Hosts bigger gatherings when needed"
+],
+[
+"Metal base",
+"Strong, stable support for the top",
+"Gives good legroom and long life"
+]
+],
+"Dining|Glass Top Table|Angelica Dining Table": [
+[
+"Pop-up auto extension in the centre",
+"Leaf pops up from inside the table",
+"Extra seats instantly, no separate leaf to store"
+],
+[
+"Black metal base",
+"Strong, stable base for the stone top",
+"Durable table with a bold modern look"
+]
+],
+"Dining|Glass Top Table|Balm Dining Table": [
+[
+"Twist extension with secure lock",
+"Extended top locks firmly in place",
+"Safe, steady table when fully extended"
+],
+[
+"Knockdown construction",
+"Table assembles and dismantles easily",
+"Easy to shift and set up"
+]
+],
+"Dining|Glass Top Table|Leaf Dining Table": [
+[
+"Auto-twist extension from both ends",
+"Table extends evenly from 6 to 8 seats",
+"More guests fit without a second table"
+],
+[
+"Angular criss-cross legs",
+"Strong, eye-catching support",
+"Bold statement piece for the dining room"
+]
+],
+"Dining|Glass Top Table|Opulent Advance Dining Table": [
+[
+"Sheesham wood frame",
+"Solid wood gives strength",
+"Long-lasting dining table"
+],
+[
+"360° swivel chairs",
+"Chairs turn without dragging",
+"Easy to get in and out of the seat"
+]
+],
+"Dining|Glass Top Table|Neo Apple Dining Table": [
+[
+"Compact shape",
+"Fits easily into the dining space",
+"Suits any décor and room size"
+],
+[
+"Novice chairs with easy-clean upholstery",
+"Spills wipe off the chairs quickly",
+"Low-maintenance family dining"
+]
+],
+"Dining|Glass Top Table|Leon Dining Table": [
+[
+"8-seater size (180 × 90 cm)",
+"Room for a large family at one table",
+"Everyone eats together"
+],
+[
+"Neutral fabric chairs",
+"Chairs blend with any colour scheme",
+"Works for casual and formal meals"
+]
+],
+"Dining|Glass Top Table|Calli Dining Table": [
+[
+"Rounded corners",
+"No sharp table edges",
+"Safe for children and elders"
+],
+[
+"Powder-coated metal legs",
+"Legs resist rust and wear",
+"Stable table with generous legroom"
+]
+],
+"Dining|Glass Top Table|Flint Dining Table": [
+[
+"Rubberwood base",
+"Strong wooden support",
+"Stable, long-life table"
+],
+[
+"8-seater size (200 × 90 cm)",
+"Seats a big family together",
+"Hosts family dinners at home"
+]
+],
+"Dining|Glass Top Table|Glaze Pro Dining Table": [
+[
+"Open under-shelf",
+"Space below the top for storage",
+"Keeps tableware within reach"
+],
+[
+"Cantilever high-back Pluto Pro chairs",
+"Chairs give back support and look modern",
+"Chairs can be used in other rooms too"
+]
+],
+"Dining|Glass Top Table|Brawn Table": [
+[
+"Black legs with an undershelf",
+"Extra shelf below the large glass top",
+"Small tableware stays within reach"
+],
+[
+"Large glass top (135 × 80 cm)",
+"Spacious surface for serving",
+"Fits large families and parties"
+]
+],
+"Dining|Glass Top Table|Aline Dining Table": [
+[
+"Walnut rubberwood base",
+"Warm wooden look under the glass",
+"Cosy, natural dining corner"
+],
+[
+"Contoured bent-ply Aline chairs",
+"Chairs follow the shape of the back",
+"Comfortable seating for everyday meals"
+]
+],
+"Dining|Glass Top Table|Trinity Dining Table": [
+[
+"Cappuccino rubberwood legs",
+"Warm wood tone under a white stone top",
+"Elegant, refined look"
+],
+[
+"Soft grey fabric high-back chairs",
+"Back is fully supported while eating",
+"Comfortable, warm dining set"
+]
+],
+"Dining|Glass Top Table|Mod Knight Dining Table": [
+[
+"Chrome-plated silver legs",
+"Shiny, rust-resistant finish",
+"Looks modern for years"
+],
+[
+"Tough tempered glass top",
+"Strong glass made for daily use",
+"Elegant and versatile in any home"
+]
+],
+"Dining|Glass Top Table|Silica Dining Table": [
+[
+"Steel disc with tetrahedral legs",
+"Unique, stable base under the glass",
+"Eye-catching yet sturdy design"
+],
+[
+"Available as 4 or 6 seater, with Kalyx bench",
+"Choose the size that fits your room",
+"Right dining set for any family size"
+]
+],
+"Dining|Marble Top Table|Snowflake Dining Table": [
+[
+"Natural marble top",
+"Each top has a genuine marble pattern",
+"Premium, elegant dining"
+],
+[
+"Wood-look metal legs",
+"Strength of metal with a wooden look",
+"Strong base that suits warm interiors"
+]
+],
+"Dining|Wooden Top Table|Plenteous Dining Table": [
+[
+"Crisscross metal base",
+"Strong, stable support",
+"Sturdy table for daily use"
+],
+[
+"Curved safe corners",
+"No sharp edges",
+"Safe for kids and family"
+]
+],
+"Dining|Wooden Top Table|Tasha Dining Table": [
+[
+"Knockdown construction",
+"Easy to assemble and dismantle",
+"Simple to move house with"
+],
+[
+"Compact 4 seater (90 × 90 cm)",
+"Fits small spaces",
+"Works indoors, outdoors or as display"
+]
+],
+"Dining|Wooden Top Table|Lyon Dining Table": [
+[
+"End legs",
+"Legs sit at the ends, not under the seats",
+"More legroom for each person"
+],
+[
+"Curved edges",
+"No sharp corners to bump into",
+"Safe for compact family homes"
+]
+],
+"Dining|Wooden Top Table|Atlanta Excel Dining Table": [
+[
+"Central beam with pedestal legs",
+"Strong central support",
+"Stable, sturdy 6-seater table"
+],
+[
+"Swivel high-back Atlanta chairs",
+"Chairs turn and move easily",
+"Comfortable seating, usable in other rooms too"
+]
+],
+"Dining|Wooden Top Table|Cilantro Dining Table": [
+[
+"Manual butterfly extension",
+"Leaf opens from 6 to 8 seats",
+"More seats for guests when needed"
+],
+[
+"Metal base with knockdown setup",
+"Secure, easy assembly",
+"Durable and easy to shift"
+]
+],
+"Dining|Wooden Top Table|Relish Dining Table": [
+[
+"Pedestal legs",
+"Fewer legs in the way of seating",
+"Comfortable, free legroom"
+],
+[
+"Stain & scratch resistant finish",
+"Spills and marks wipe off",
+"Good for homes with kids and pets"
+]
+],
+"Dining|Wooden Top Table|Arctic Dining Table": [
+[
+"Round 4-seater top (106 cm)",
+"No corners and easy to move around",
+"Fits small eating areas and kitchens"
+],
+[
+"Pedestal base",
+"Single base leaves free legroom",
+"Compact, comfortable family meals"
+]
+],
+"Dining|Wooden Top Table|Bliss V2 Dining Table": [
+[
+"Comes with bench + 4 chairs",
+"Bench seats more people in less space",
+"Whole family eats together"
+],
+[
+"Walnut finish with fabric upholstery",
+"Warm look with soft seating",
+"Comfortable for long family meals"
+]
+],
+"Dining|Wooden Top Table|Leo V2 Dining Table": [
+[
+"Glass accents",
+"Adds a modern touch to the wood",
+"Fits both traditional and modern homes"
+],
+[
+"Lisa V2 cushioned high-back chairs",
+"Back and seat are well supported",
+"Comfortable for long meals"
+]
+],
+"Dining|Wooden Top Table|Atlantis Dining Table": [
+[
+"Carved rubberwood legs",
+"Classic detailing",
+"Timeless, elegant look"
+],
+[
+"Wide classic chairs",
+"Roomy seats",
+"Comfortable, relaxed seating"
+]
+],
+"Dining|Wooden Top Table|Mangum Dining Table": [
+[
+"Floor bush on legs",
+"Protects the floor from scratches",
+"Floors stay damage-free"
+],
+[
+"Matches Mangum chairs",
+"Table and chairs share one look",
+"Coordinated, stable dining set"
+]
+],
+"Dining|Wooden Top Table|Dinex 68 Dining Table": [
+[
+"Easy manual extension 6 to 8 seats",
+"Table grows when guests come",
+"Hosts bigger gatherings"
+],
+[
+"Rounded edges",
+"No sharp corners",
+"Safe for everyday family use"
+]
+],
+"Dining|Wooden Top Table|Grace Dining Table": [
+[
+"End legs",
+"Legs stay out of the seating area",
+"Ample legroom for everyone"
+],
+[
+"Upholstered high-back chairs",
+"Back stays supported",
+"Comfortable 6-seater dining"
+]
+],
+"Dining|Wooden Top Table|Latina Dining Table": [
+[
+"Soft blue fabric seats",
+"Cushioned seating",
+"Comfortable meals"
+],
+[
+"Generous leg space",
+"No cramped seating",
+"Calm, natural, relaxed dining"
+]
+],
+"Dining|Wooden Top Table|Adonis Dining Table": [
+[
+"Soft-foam pink chairs",
+"Cushioned, colourful seats",
+"Comfortable and welcoming"
+],
+[
+"Easy assembly",
+"Quick to set up at home",
+"Hassle-free delivery and setup"
+]
+],
+"Dining|Wooden Top Table|Auguste Dining Table": [
+[
+"Rubberwood base with end legs",
+"Legs placed at the ends",
+"Free legroom for everyone"
+],
+[
+"Cushioned chairs",
+"Soft seat for long meals",
+"Comfortable dining for the family"
+]
+],
+"Dining|Wooden Top Table|Marcelli Dining Table": [
+[
+"Large 8-seater size (180 × 90 cm)",
+"Room for many people at once",
+"Good for large gatherings"
+],
+[
+"Cushioned chairs",
+"Comfortable seats",
+"Relaxed, long family meals"
+]
+],
+"Dining|Wooden Top Table|Ingrid V2 Table": [
+[
+"Sheesham frame",
+"Insect-resistant wood",
+"Strong and durable for years"
+],
+[
+"Table, chairs + bench in one set",
+"Bench adds extra seats",
+"Seats the whole family"
+]
+],
+"Dining|Wooden Top Table|Atlanta Plus Dining Table": [
+[
+"Swivel-mechanism chairs",
+"Chairs turn easily",
+"Easy to get in and out"
+],
+[
+"Sleek compact look",
+"Takes less floor space",
+"Suits traditional and modern homes"
+]
+],
+"Dining|Wooden Top Table|Premio Dining Table": [
+[
+"Smooth edges",
+"No sharp corners to catch on",
+"Avoids nicks and bumps"
+],
+[
+"Mahogany hardwood",
+"Strong, rich wood",
+"Durable and suits Indian interiors"
+]
+],
+"Dining|Wooden Top Table|Onyx Dining Table": [
+[
+"Padded fabric wooden chairs",
+"Soft seat on a wooden frame",
+"Comfortable seating"
+],
+[
+"Cappuccino legs",
+"Warm earthy tone",
+"Natural, earthy dining look"
+]
+],
+"Dining|Wooden Top Table|Grande Adv Dining Table": [
+[
+"Open space below the top",
+"Nothing under the table to block cleaning",
+"Easy floor cleaning"
+],
+[
+"Visible grain & knots of solid Sheesham",
+"Every table looks natural and unique",
+"Rustic warmth in the home"
+]
+],
+"Dining|Wooden Top Table|Thyme Dining Table": [
+[
+"Rounded edges",
+"No sharp corners",
+"Safe for everyday use"
+],
+[
+"Tapered legs",
+"Legs take less space under the table",
+"More legroom in a compact table"
+]
+],
+"Dining|Wooden Top Table|Allure Dining Table": [
+[
+"Royal blue chairs",
+"Bold colour accent",
+"Adds style to the dining area"
+],
+[
+"Espresso frame with simple design",
+"Clean, classic look",
+"Blends with all interiors"
+]
+],
+"Dining|Wooden Top Table|Diner Dining Table": [
+[
+"Rounded edges",
+"No sharp corners",
+"Safe for children"
+],
+[
+"End legs",
+"Legs stay away from the seats",
+"More legroom for everyone"
+]
+],
+"Dining|Wooden Top Table|Magnitude Dining Table": [
+[
+"Carved pillar legs",
+"Rich, classic detailing",
+"Becomes the focal point of the room"
+],
+[
+"Lattice-back chairs",
+"Decorative chair backs",
+"Elegant, traditional dining look"
+]
+],
+"Dining|Wooden Top Table|Garnet Dining Table": [
+[
+"Child-safe edges",
+"No sharp corners",
+"Safe for families with kids"
+],
+[
+"Mid-back ergonomic chairs",
+"Chairs support the back",
+"Comfortable, family-friendly dining"
+]
+],
+"Dining|Wooden Top Table|Terrano 024 Dining Table": [
+[
+"Leaf-drop extension",
+"Table opens as needed",
+"Space-smart for modern homes"
+],
+[
+"Built-in storage",
+"Things stay tucked away",
+"Less clutter in the dining area"
+]
+],
+"Dining|Wooden Top Table|Franky Dining Table": [
+[
+"Diagonal legs with joining wedge",
+"Strong, stable joints",
+"Sturdy table for daily use"
+],
+[
+"Rounded corners",
+"No sharp edges",
+"Safe in compact Indian homes"
+]
+],
+"Dining|Wooden Top Table|Franky 24 Dining Table": [
+[
+"Diagonal legs",
+"Legs placed for maximum legroom",
+"Comfortable seating even when compact"
+],
+[
+"Scratch & moisture resistant top",
+"Top stays like new",
+"Easy upkeep for daily meals"
+]
+],
+"Dining|Upmods® Dining|Aclectic": [
+[
+"Many top patterns",
+"Choose the look you like",
+"Table matches your décor"
+],
+[
+"Tapering metal legs",
+"Slim, stable support",
+"Modern, light look"
+]
+],
+"Dining|Upmods® Dining|Pedestal": [
+[
+"Wood-grain column base",
+"Single central support",
+"Free legroom around the table"
+],
+[
+"Many top patterns & chair options",
+"Build the set your way",
+"Dining set matches your style"
+]
+],
+"Dining|Upmods® Dining|Bezel": [
+[
+"Central display storage",
+"Space to show off and store items",
+"Knick-knacks stay neat"
+],
+[
+"Available in 4, 6 and 8 seater",
+"Pick the size for your family",
+"Right fit for any dining room"
+]
+],
+"Dining|Upmods® Dining|Mysterio": [
+[
+"Hidden storage niche in the table",
+"Things stay out of sight",
+"Clutter-free table top"
+],
+[
+"Stable tapering legs",
+"Strong, slim support",
+"Space-smart, stable dining"
+]
+],
+"Dining|Upmods® Dining|Aclectic Circular": [
+[
+"Many top patterns & finishes",
+"Choose your preferred look",
+"Matches your décor"
+],
+[
+"Round 4-seater top (90 cm)",
+"No corners, easy to move around",
+"Cosy dining in compact spaces"
+]
+],
+"Dining|Upmods® Dining|Dining Chair": [
+[
+"Many chair designs (Astra, Eve, Ronin, Zentia & more)",
+"Wide choice of styles",
+"Pick the chair you like best"
+],
+[
+"Mix with Upmods tables",
+"Chairs pair with many tables",
+"Build a personalised dining set"
+]
+],
+"Dining|Porcelain Top Table|Aspen Dining Table": [
+[
+"Rounded edges",
+"No sharp corners",
+"Safe for kids and elders"
+],
+[
+"Tapered angular legs",
+"Legs stay out of the way",
+"Ample legroom for everyone"
+]
+],
+"Dining|Buffet Table|Opulent V2": [
+[
+"Glass top",
+"Smooth, easy-wipe surface",
+"Easy to maintain"
+],
+[
+"Ground clearance",
+"Space under the unit",
+"Easy cleaning and a light, luxurious look"
+]
+],
+"Dining|Dining Chairs|Upmods Chairs": [
+[
+"Synthetic leather upholstery",
+"Wipes clean easily",
+"Low-maintenance seating"
+],
+[
+"Swivel options available",
+"Chairs turn without dragging",
+"Easy to get in and out"
+]
+],
+"Dining|Bench|Bliss V2": [
+[
+"Crisscross legs",
+"Strong, stable support",
+"Sturdy bench for daily use"
+],
+[
+"Neutral tone",
+"Goes with any décor",
+"Fits many rooms"
+]
+],
+"Dining|Bench|Ingrid V2": [
+[
+"Well-cushioned seat",
+"Soft seating",
+"Comfortable to sit on"
+],
+[
+"Available in small and large sizes",
+"Pick the length you need",
+"Works in dining or entryway"
+]
+],
+"Dining|Bench|Kalyx": [
+[
+"Slim sturdy legs",
+"Strong without looking bulky",
+"Light look in any room"
+],
+[
+"Dark brown fabric",
+"Soft, warm finish",
+"Comfortable extra seating"
+]
+],
+"Living Room|Sofa|Orlando Plus": [
+[
+"Double webbing (S-spring + nylon)",
+"Seat keeps its shape and bounce",
+"No sagging over time"
+],
+[
+"Solid wood frame",
+"Strong core",
+"Sofa lasts for years"
+]
+],
+"Living Room|Sofa|Majesta Plus": [
+[
+"Chesterfield back",
+"Classic tufted styling",
+"Premium, royal look"
+],
+[
+"Rubberwood legs",
+"Strong wooden support",
+"Handles heavy loads"
+]
+],
+"Living Room|Sofa|Orleans Advance": [
+[
+"S-spring webbing",
+"Springy, supportive seat",
+"Comfort that lasts"
+],
+[
+"Quilted back",
+"Soft back support",
+"Ergonomic lumbar comfort"
+]
+],
+"Living Room|Sofa|Bayflow": [
+[
+"Single or dual-tone options",
+"Pick a colour style",
+"Matches your décor"
+],
+[
+"Raised cylindrical legs",
+"Space under the sofa",
+"Easy floor cleaning"
+]
+],
+"Living Room|Sofa|Fluffy": [
+[
+"Broad soft armrests",
+"Room to rest arms",
+"More relaxed sitting"
+],
+[
+"Durable materials",
+"Built to last",
+"Long-lasting family sofa"
+]
+],
+"Living Room|Sofa|Cedar": [
+[
+"Sheesham frame",
+"Insect and fungus resistant wood",
+"Sturdy for years"
+],
+[
+"Recron cushions",
+"Soft, resilient cushioning",
+"Good back support"
+]
+],
+"Living Room|Sofa|Vesta Sofa": [
+[
+"Slim metal legs",
+"Raised, light base",
+"Sofa looks light and airy"
+],
+[
+"Tactile fabrics",
+"Pleasant to the touch",
+"Warm, calm living room"
+]
+],
+"Living Room|Sofa|Zenara": [
+[
+"Breathable upholstery",
+"Air passes through the fabric",
+"Stays comfortable for long sitting"
+],
+[
+"Good ground clearance",
+"Space under the sofa",
+"Easy cleaning"
+]
+],
+"Living Room|Sofa|Stilla Sofa": [
+[
+"Bouclé + synthetic leather mix",
+"Rich textured look",
+"Stylish centrepiece"
+],
+[
+"Plush cushioning adapts to posture",
+"Body is supported in any position",
+"Deep, comfortable lounging"
+]
+],
+"Living Room|Sofa|Chubby": [
+[
+"High back with lumbar support",
+"Lower back is supported",
+"Comfortable long sitting"
+],
+[
+"Dual-tone bouclé (recycled options)",
+"Soft, textured look",
+"Cosy and eco-conscious choice"
+]
+],
+"Living Room|Sofa|Lavana": [
+[
+"Lifted frame",
+"Space beneath the sofa",
+"Easy cleaning"
+],
+[
+"Rear ledge",
+"Extra space to keep items",
+"Things within easy reach"
+]
+],
+"Living Room|Sofa|Ristova": [
+[
+"Removable backrest",
+"Back can be taken off",
+"Flexible seating"
+],
+[
+"Mid-century style",
+"Looks good from every angle",
+"Stylish in open layouts"
+]
+],
+"Living Room|Sofa|Ventura": [
+[
+"Tufted detailing",
+"Classic decorative back",
+"Elegant look"
+],
+[
+"Solid wood frame",
+"Strong build",
+"Sturdy for years of use"
+]
+],
+"Living Room|Sofa|Encardo": [
+[
+"Demarcated seats",
+"Each person has a defined seat",
+"Neat, organised seating"
+],
+[
+"PVC upholstery",
+"Wipes clean easily",
+"Easy to maintain"
+]
+],
+"Living Room|Sofa|Eminent Sofa": [
+[
+"Recron-filled high back",
+"Soft, full back support",
+"Comfortable to lean back"
+],
+[
+"PVC legs with wooden fascia",
+"Sturdy legs, premium look",
+"Durable and good looking"
+]
+],
+"Living Room|Sofa|Celestial Sofa": [
+[
+"Pocket springs",
+"Seat responds to each body",
+"Soft sink-in comfort"
+],
+[
+"Synthetic leather upholstery",
+"Wipes clean",
+"Easy upkeep"
+]
+],
+"Living Room|Sofa|Adore Sofa": [
+[
+"Cool-touch upholstery",
+"Stays pleasant on skin",
+"Comfortable in warm weather"
+],
+[
+"Broad angular arms",
+"Wide armrests",
+"Supports many seating postures"
+]
+],
+"Living Room|Sofa|Zaftig": [
+[
+"Waterfall armrests",
+"Soft flowing arms",
+"Comfortable to lean on"
+],
+[
+"Pinewood + ply structure",
+"Strong frame",
+"Durable sofa"
+]
+],
+"Living Room|Sofa|Opulent Advance": [
+[
+"Two-tone PVC upholstery",
+"Cool, abrasion-resistant surface",
+"Stays new longer"
+],
+[
+"Treated plywood frame",
+"Termite and bug resistant",
+"Strong, long-lasting finish"
+]
+],
+"Living Room|Sofa|Paradise": [
+[
+"High tufted back",
+"Full back support",
+"Relaxed sitting"
+],
+[
+"Soft foam cushions",
+"Plush seating",
+"Comfort for guests"
+]
+],
+"Living Room|Sofa|Opulence": [
+[
+"Wide arms",
+"Room to rest arms",
+"Lean back and relax"
+],
+[
+"Multiple colours",
+"Choose a shade",
+"Matches your décor"
+]
+],
+"Living Room|Sofa|Lift Up": [
+[
+"Portable back cushions",
+"Move cushions as you like",
+"Custom seating layout"
+],
+[
+"Lift-up seat",
+"Easy access to storage",
+"Stores blankets and pillows"
+]
+],
+"Living Room|Sofa|Ecstatic": [
+[
+"Metal legs",
+"Raised base",
+"Easy cleaning underneath"
+],
+[
+"Soft cool upholstery",
+"Pleasant to the touch",
+"Comfortable in any season"
+]
+],
+"Living Room|Sofa|Pebby": [
+[
+"Wide armrests",
+"Space for snacks or a laptop",
+"Everything within reach"
+],
+[
+"Synthetic leather",
+"Wipes clean",
+"Easy maintenance"
+]
+],
+"Living Room|Sofa|Pod": [
+[
+"Soft backrests",
+"Back is cushioned",
+"Comfortable lounging"
+],
+[
+"Sleek legs",
+"Light look",
+"Modern living room style"
+]
+],
+"Living Room|Sofa|Canopy": [
+[
+"Large back cushions",
+"Generous back support",
+"Relaxed lounging"
+],
+[
+"Wraparound support",
+"Body feels held",
+"Great for stretching out"
+]
+],
+"Living Room|Sofa|Beaver": [
+[
+"Chaise layout option",
+"Space to stretch legs",
+"Relaxed lounging"
+],
+[
+"Ultra-soft upholstery",
+"Gentle on skin",
+"Favourite unwind spot"
+]
+],
+"Living Room|Sofa|Fleur": [
+[
+"Rolled arms",
+"Soft classic arms",
+"Comfortable to lean on"
+],
+[
+"Elevated legs",
+"Space beneath",
+"Easy cleaning"
+]
+],
+"Living Room|Sofa|Pinstripe": [
+[
+"Self-designed pinstripe fabric",
+"Unique look",
+"Stands out in the room"
+],
+[
+"Metal legs",
+"Raised base",
+"Easy cleaning underneath"
+]
+],
+"Living Room|Sofa|Bow": [
+[
+"Hidden storage in arms",
+"Space to keep items",
+"Clutter-free living room"
+],
+[
+"Corner table between two two-seaters",
+"Place to keep cups and snacks",
+"Great for movie nights"
+]
+],
+"Living Room|Sofa|Epic Sofa": [
+[
+"Cushioned headrest",
+"Head and neck supported",
+"Comfortable to lean back"
+],
+[
+"Solid wood frame",
+"Strong core",
+"Durable, long-lasting sofa"
+]
+],
+"Living Room|Sofa|Parto Plus": [
+[
+"Compact size",
+"Takes less floor space",
+"Leaves room for other furniture"
+],
+[
+"Wood accents",
+"Warm, crafted look",
+"Stylish yet simple"
+]
+],
+"Living Room|Sofa|Bobbin": [
+[
+"Modular for corner layouts",
+"Units arrange as needed",
+"Fits small and large rooms"
+],
+[
+"Knot-free NZ pinewood",
+"Strong, uniform wood",
+"Durable frame"
+]
+],
+"Living Room|Sofa|Monarch": [
+[
+"Synthetic leather",
+"Cleans with a cloth",
+"Easy upkeep"
+],
+[
+"High back",
+"Supports shoulders and neck",
+"Comfortable long sitting"
+]
+],
+"Living Room|Sofa|Bevelark": [
+[
+"Family-friendly fabric",
+"Made for daily use",
+"Good for homes with kids and pets"
+],
+[
+"Pinewood + ply frame",
+"Strong structure",
+"Long-lasting sofa"
+]
+],
+"Living Room|Sofa|Vertex V2": [
+[
+"Wooden armrest panel",
+"Doubles as a side table",
+"Keep a cup or phone close"
+],
+[
+"Longer 3-seater",
+"Room to stretch out",
+"Good for napping"
+]
+],
+"Living Room|Sofa|Highrolla": [
+[
+"Deep storage console",
+"Space to store things",
+"Less clutter"
+],
+[
+"Linen-look polyester",
+"Natural textured look",
+"Durable, easy fabric"
+]
+],
+"Living Room|Sofa|Rejoice": [
+[
+"Synthetic leather",
+"Easy to clean",
+"Low maintenance"
+],
+[
+"Rounded arms",
+"No sharp edges",
+"Comfortable, safe seating"
+]
+],
+"Living Room|Sofa|Glee": [
+[
+"Rounded arms",
+"Soft, safe edges",
+"Comfortable to lean on"
+],
+[
+"Synthetic leather",
+"Wipes clean",
+"Easy upkeep"
+]
+],
+"Living Room|Sofa|Aspire": [
+[
+"Mid-back tufted design",
+"Supports the back",
+"Comfortable for laptop work"
+],
+[
+"Quality fabric",
+"Durable upholstery",
+"Long-lasting comfort"
+]
+],
+"Living Room|Sofa|Rewind": [
+[
+"Rounded arms",
+"Soft edges",
+"Comfortable to rest on"
+],
+[
+"Synthetic leather or fabric options",
+"Pick the finish you like",
+"Easy-clean, cool-touch comfort"
+]
+],
+"Living Room|Sofa|Zompy Advance": [
+[
+"Pinewood frame",
+"Strong structure",
+"Durable sofa"
+],
+[
+"Breathable fabric",
+"Air flows through",
+"Stays comfortable"
+]
+],
+"Living Room|Sofa|Pangram": [
+[
+"Foam-filled durable fabric",
+"Soft and hard-wearing",
+"Long-lasting comfort"
+],
+[
+"Dual-tone sofas",
+"Stylish colour mix",
+"Modern look"
+]
+],
+"Living Room|Sofa|Suez": [
+[
+"Optional arms",
+"Choose with or without armrests",
+"Layout suits your room"
+],
+[
+"Ottoman available",
+"Extra seat or footrest",
+"Flexible seating"
+]
+],
+"Living Room|Sofa|Vespera": [
+[
+"Multiple configurations",
+"Arrange as you like",
+"Fits your room"
+],
+[
+"Foam-filled cushions",
+"Soft seating",
+"Comfortable for TV and games"
+]
+],
+"Living Room|Sofa|Supreme": [
+[
+"Wrinkle detail + buttons",
+"Decorative back",
+"Classic look"
+],
+[
+"Mid-backrest",
+"Supports the back",
+"Good posture"
+]
+],
+"Living Room|Sofa|Legend": [
+[
+"Bushed legs",
+"Legs don't scratch floor",
+"Scratch-free floors"
+],
+[
+"Broad arms",
+"Wide armrests",
+"Relaxed seating"
+]
+],
+"Living Room|Upmods® Sofas|Customizable Parts 7": [
+[
+"7 armrest types",
+"Many arm styles to choose",
+"Sofa matches your taste"
+],
+[
+"Mix & match parts",
+"Change parts over time",
+"Sofa can get a new look later"
+]
+],
+"Living Room|Upmods® Sofas|4 Types": [
+[
+"Plastic, wood, steel black or chrome legs",
+"Choose your leg finish",
+"Fits your décor"
+],
+[
+"Legs chosen with armrests",
+"Parts work together",
+"Consistent, coordinated look"
+]
+],
+"Living Room|Upmods® Sofas|Configurations": [
+[
+"Corner storage option",
+"Storage in the corner unit",
+"Less clutter"
+],
+[
+"3-seater + ottoman option",
+"Extra seat or footrest",
+"Flexible seating"
+]
+],
+"Living Room|Upmods® Sofas|Configurations#2": [
+[
+"Chaise and ottoman options",
+"Add a lounging section",
+"Room to stretch"
+],
+[
+"XL cushion option",
+"Extra-deep seating",
+"More comfort"
+]
+],
+"Living Room|Upmods® Sofas|Armrest Types": [
+[
+"Micro USB port on some armrests",
+"Charge devices from the sofa",
+"Phone stays powered while relaxing"
+],
+[
+"Storage in some armrests",
+"Space for small items",
+"Remote and essentials within reach"
+]
+],
+"Living Room|Sofa Bed|Transpose": [
+[
+"Easy transformation",
+"Sofa turns into a bed quickly",
+"Guest bed ready fast"
+],
+[
+"Contemporary look",
+"Modern style",
+"Fits city homes"
+]
+],
+"Living Room|Sofa Bed|Indulge": [
+[
+"Cool-touch leather",
+"Pleasant to sit on",
+"Comfortable in any season"
+],
+[
+"Hidden storage",
+"Space for bedding",
+"Clutter-free room"
+]
+],
+"Living Room|Sofa Bed|Olan": [
+[
+"Fluted synthetic leather accents",
+"Stylish detailing",
+"Modern look"
+],
+[
+"Hidden storage",
+"Space to store bedding",
+"Multi-functional furniture"
+]
+],
+"Living Room|Sofa Bed|Windsor": [
+[
+"Light-pull transformation",
+"Opens with little effort",
+"Easy for kids and elders"
+],
+[
+"Storage under seat",
+"Bedding stays hidden",
+"Good for compact rooms"
+]
+],
+"Living Room|Sofa Bed|Twogether": [
+[
+"Magnetic-closed storage",
+"Doors stay shut securely",
+"Neat storage"
+],
+[
+"Display ledge + 3 shelves",
+"Space to show items",
+"Organised, space-smart living"
+]
+],
+"Living Room|Sofa Bed|Denite": [
+[
+"Reconfigurable cushions",
+"Arrange cushions as needed",
+"Lounge or sleep"
+],
+[
+"Easy pull-out",
+"Bed opens quickly",
+"Ready for guests"
+]
+],
+"Living Room|Sofa Bed|Cubed": [
+[
+"Cube cushions",
+"Move to create seat or bed",
+"Flexible use"
+],
+[
+"Breathable easy-clean fabric",
+"Stays fresh and wipes clean",
+"Low maintenance"
+]
+],
+"Living Room|Recliner|Tune-In Sofa": [
+[
+"Mobile charging ports",
+"Charge phones from the sofa",
+"Devices stay powered"
+],
+[
+"Storage console",
+"Keep items nearby",
+"Clutter-free relaxing"
+]
+],
+"Living Room|Recliner|Tune-In Recliner": [
+[
+"USB-A and C charging ports",
+"Charge any phone",
+"Devices stay powered"
+],
+[
+"Lumbar & headrest adjustment",
+"Set the support you need",
+"Personal comfort"
+]
+],
+"Living Room|Recliner|Luster": [
+[
+"Adjustable backrests & headrests",
+"Set your own position",
+"Personal comfort"
+],
+[
+"L-shaped layout",
+"More seating",
+"Social space for family"
+]
+],
+"Living Room|Recliner|Swing": [
+[
+"Cool-touch polyester",
+"Pleasant to the touch",
+"Comfortable in any season"
+],
+[
+"Soft foam",
+"Cushioned seating",
+"Relaxed lounging"
+]
+],
+"Living Room|Recliner|Spark": [
+[
+"Top-grain leather",
+"Premium upholstery",
+"Luxurious feel"
+],
+[
+"Plush padding with high back",
+"Full body support",
+"Deep comfort"
+]
+],
+"Living Room|Recliner|Alantra": [
+[
+"Smooth, noiseless recline",
+"Recline quietly at any angle",
+"No disturbance to others"
+],
+[
+"Composite leather, pure at touchpoints",
+"Leather where you touch",
+"Durable and breathable"
+]
+],
+"Living Room|Recliner|Clermont": [
+[
+"Up to 140° recline",
+"Lean far back",
+"Deep relaxation"
+],
+[
+"Composite leather, pure at touchpoints",
+"Leather feel where it matters",
+"Durable and breathable"
+]
+],
+"Living Room|Recliner|Ebb": [
+[
+"Power-controlled recline",
+"Recline at the touch of a button",
+"Effortless relaxing"
+],
+[
+"Fabric upholstery",
+"Soft, breathable seat",
+"Comfortable for TV, laptop or reading"
+]
+],
+"Living Room|Recliner|Ohio": [
+[
+"Zero-wall hugger: only 6 inch clearance",
+"Reclines without moving far from the wall",
+"Fits tight spaces"
+],
+[
+"Gentle rocking motion",
+"Soothing movement",
+"Relaxing me-time"
+]
+],
+"Living Room|Recliner|Omak": [
+[
+"Power lift-up mechanism",
+"Chair tilts up to help you stand",
+"Easy to sit and stand, gentle on knees"
+],
+[
+"Upward-curved armrests",
+"Arms are well supported",
+"Comfortable, safe grip"
+]
+],
+"Living Room|Recliner|Lewis": [
+[
+"Compact manual rocker",
+"Small footprint, rocks and reclines",
+"Fits the smallest spaces"
+],
+[
+"High-density foam with lumbar support",
+"Lower back stays supported",
+"Comfortable long sitting"
+]
+],
+"Living Room|Recliner|Indus": [
+[
+"Recline from 105° to 134°",
+"Pick any angle in that range",
+"Choose your best inclination"
+],
+[
+"High back",
+"Head and shoulders supported",
+"Relaxed seating"
+]
+],
+"Living Room|Recliner|Sumo V2": [
+[
+"Wide armrests",
+"Room for a beverage or bowl",
+"Snacks within reach"
+],
+[
+"Recliner functions across all units",
+"Every seat reclines",
+"Everyone gets comfort"
+]
+],
+"Living Room|Recliner|Nurest": [
+[
+"Top-grain soft leather",
+"Premium soft feel",
+"Luxurious seating"
+],
+[
+"Available in 1, 2 and 3 seater",
+"Choose the size you need",
+"Fits your room"
+]
+],
+"Living Room|Recliner|Alpine": [
+[
+"High back with head & lumbar support",
+"Head and lower back supported",
+"Relieves pressure points"
+],
+[
+"Smooth manual recline",
+"Easy to recline without power",
+"Relaxed lounging"
+]
+],
+"Living Room|Recliner|Scout": [
+[
+"Sectioned backrest",
+"Back is supported in sections",
+"Ergonomic relaxation"
+],
+[
+"Synthetic leather",
+"Wipes clean easily",
+"Low maintenance"
+]
+],
+"Living Room|Work Table|Raffin Desk Table": [
+[
+"Circular top",
+"No sharp corners",
+"Safe and friendly design"
+],
+[
+"Hidden storage",
+"Keeps items out of sight",
+"Clutter-free room"
+]
+],
+"Living Room|Coffee Table|Raffin Coffee Table": [
+[
+"Doubles as extra seating",
+"Sits guests when needed",
+"More seating without more furniture"
+],
+[
+"Curved design",
+"Soft, flowing shape",
+"Durable, versatile centrepiece"
+]
+],
+"Living Room|Coffee Table|Alice": [
+[
+"Easy-access shelf",
+"Storage below the top",
+"Hides magazines and board games"
+],
+[
+"Simple sleek design",
+"Clean look",
+"Blends with any sofa"
+]
+],
+"Living Room|Coffee Table|Acura": [
+[
+"Wenge finish wood + glass",
+"Rich wood with glass top",
+"Posh look"
+],
+[
+"Engineered for stability",
+"Drinks don't spill easily",
+"Stable centrepiece"
+]
+],
+"Living Room|Coffee Table|Bloom": [
+[
+"12mm tempered glass top",
+"Thick, strong glass",
+"Safe, durable top"
+],
+[
+"Laser-cut floral base shelf",
+"Decorative storage below",
+"Minimal design fits many settings"
+]
+],
+"Living Room|Coffee Table|Caferia": [
+[
+"UV-cured stainless steel disc",
+"Strong, lasting finish",
+"Durable piece"
+],
+[
+"Fibreglass base",
+"Will not rust",
+"Bold statement for years"
+]
+],
+"Living Room|Coffee Table|Dual": [
+[
+"3-level storage",
+"Lots of space for items",
+"Neat, organised storage"
+],
+[
+"Modern yet subtle design",
+"Fits quietly into any room",
+"Clean, modern living room"
+]
+],
+"Living Room|Coffee Table|Gayle": [
+[
+"UV-cured steel disc",
+"Holds top and base together",
+"Balanced, doesn't topple easily"
+],
+[
+"Sculptural fibreglass design",
+"Artistic shape",
+"Eye-catching living room"
+]
+],
+"Living Room|Coffee Table|Meraki": [
+[
+"Knockdown construction",
+"Easy to assemble and move",
+"Hassle-free setup"
+],
+[
+"Closed shelves",
+"Hidden storage",
+"Extra storage that pairs with any style"
+]
+],
+"Living Room|Coffee Table|Opulent V2": [
+[
+"Solid wood legs",
+"Strong support",
+"Durable table"
+],
+[
+"Neutral top with walnut legs",
+"Balanced colour mix",
+"Luxurious look"
+]
+],
+"Living Room|Coffee Table|Splenda Pro": [
+[
+"Rubberwood build",
+"Strong wood",
+"Durable table"
+],
+[
+"Cappuccino colour",
+"Pleasant, eye-catching shade",
+"Fits easily in any space"
+]
+],
+"Living Room|Coffee Table|Victoria": [
+[
+"Curved walnut legs",
+"Vintage charm",
+"Classic look"
+],
+[
+"High-density ply + rubberwood",
+"Strong materials",
+"Easy maintenance, long life"
+]
+],
+"Living Room|Coffee Table|Skyline": [
+[
+"Side display niche + open storage",
+"Space to show and store items",
+"Organised living room"
+],
+[
+"Comes with matching corner table",
+"Matching set",
+"Simple oriental-inspired look"
+]
+],
+"Living Room|Coffee Table|Harmony": [
+[
+"1.8cm engineered wood panels",
+"Thick, strong panels",
+"Sturdy table"
+],
+[
+"Open + closed storage",
+"Show some, hide some",
+"Organised living room"
+]
+],
+"Living Room|Coffee Table|Osaka": [
+[
+"Dual-access open storage",
+"Reach from both sides",
+"Easy access from the sofa"
+],
+[
+"1.8cm panels",
+"Thick, strong build",
+"Durable for daily use"
+]
+],
+"Living Room|Coffee Table|Alita Pro": [
+[
+"Swivel concealed storage",
+"Storage swings out",
+"Easy access to hidden items"
+],
+[
+"Two-tone brown & beige",
+"Stylish colour mix",
+"Sleek, not bulky"
+]
+],
+"Living Room|Coffee Table|Flicker V2": [
+[
+"Symmetrical curves",
+"Balanced design",
+"Elegant look"
+],
+[
+"Standalone construction",
+"Stands firmly on its own",
+"Warm natural centrepiece"
+]
+],
+"Living Room|Coffee Table|Accord": [
+[
+"Steel legs",
+"Strong, slim support",
+"Light, airy look"
+],
+[
+"Open niche",
+"Space for décor or books",
+"Easy to style"
+]
+],
+"Living Room|Coffee Table|Tuxedo": [
+[
+"Reinforced powder-coated base",
+"Strong, rust-resistant base",
+"Durable table"
+],
+[
+"Coffee + corner table pair",
+"Matching set",
+"Elegant, coordinated living room"
+]
+],
+"Living Room|Coffee Table|Davy": [
+[
+"End shelves",
+"Extra storage at the sides",
+"Generous storage"
+],
+[
+"Matte black tapered legs",
+"Light, playful look",
+"Stylish living room"
+]
+],
+"Living Room|Coffee Table|Diante": [
+[
+"Marble-finish top and drawer panel",
+"Uniform marble look",
+"Near-monolithic style"
+],
+[
+"Drawer slides both ways",
+"Reach from either side",
+"Easy access to hidden storage"
+]
+],
+"Living Room|Coffee Table|Lean": [
+[
+"2-way drawer",
+"Open from either side",
+"Easy access"
+],
+[
+"Asymmetric curved overhang",
+"Distinctive shape",
+"Modern statement table"
+]
+],
+"Living Room|Coffee Table|Nefer": [
+[
+"Marble-finish base",
+"Marble-vase look",
+"Elegant centrepiece"
+],
+[
+"Curves create display & storage space",
+"Room for décor and items",
+"Organised and stylish"
+]
+],
+"Living Room|Coffee Table|Ontar": [
+[
+"Castors",
+"Rolls easily",
+"Easy to move"
+],
+[
+"Large top with open shelf",
+"Space for snacks and storage",
+"Good for parties or family meals"
+]
+],
+"Living Room|Coffee Table|Silv": [
+[
+"Concealed drawers + display spaces",
+"Hide and show items",
+"Organised living room"
+],
+[
+"Strong body",
+"Sturdy build",
+"Long-lasting tiered table"
+]
+],
+"Living Room|Coffee Table|EOS": [
+[
+"Dual-side drawer",
+"Open from both sides",
+"Easy access"
+],
+[
+"Open niche + display space",
+"Room for décor",
+"Well-organised storage"
+]
+],
+"Living Room|Coffee Table|Luna": [
+[
+"Strong quality wood panels",
+"Sturdy build",
+"Durable table"
+],
+[
+"Curved lines",
+"Soft, flowing look",
+"Elegant living room"
+]
+],
+"Living Room|Coffee Table|Travit": [
+[
+"Castors",
+"Rolls smoothly",
+"Easy to move around"
+],
+[
+"Wood-grain + ivory finish",
+"Two-tone modern look",
+"Fits any setting"
+]
+],
+"Living Room|Coffee Table|Reson": [
+[
+"Open storage with asymmetric shelf",
+"Space for books and décor",
+"Organised and stylish"
+],
+[
+"Wood + metal build",
+"Strong materials",
+"Sturdy, stylish table"
+]
+],
+"Living Room|Coffee Table|Gracia": [
+[
+"Shelf accessible from 3 sides",
+"Reach from many directions",
+"Easy access to items"
+],
+[
+"Black marble + wood-pattern high-gloss",
+"Rich two-tone finish",
+"Sleek, easy to maintain"
+]
+],
+"Living Room|Coffee Table|Transpose V2": [
+[
+"Tested locking mechanism",
+"Top locks safely when lifted",
+"Safe, steady use"
+],
+[
+"Converts to dining/study table",
+"Table does many jobs",
+"Saves space and money"
+]
+],
+"Living Room|Coffee Table|Vesta": [
+[
+"Curved wood edges",
+"No sharp corners",
+"Kid-safe"
+],
+[
+"Tinted toughened glass",
+"Strong, stylish top",
+"Elegant, durable table"
+]
+],
+"Living Room|Coffee Table|Forzaa": [
+[
+"Concave top",
+"Distinctive shape",
+"Eye-catching table"
+],
+[
+"Industrial legs",
+"Strong, stable support",
+"Warm, elegant and sturdy"
+]
+],
+"Living Room|Coffee Table|Frappe": [
+[
+"Rounded edges",
+"No sharp corners",
+"Child-friendly"
+],
+[
+"Black lacquer finish",
+"Smooth, glossy look",
+"Fits many interior styles"
+]
+],
+"Living Room|Coffee Table|Jaxon Compact": [
+[
+"Walnut finish",
+"Warm wood look",
+"Elegant table"
+],
+[
+"Ample storage",
+"Room for items",
+"Clutter-free room"
+]
+],
+"Living Room|Coffee Table|Jaxon Large": [
+[
+"Rubberwood build",
+"Strong wood",
+"Durable table"
+],
+[
+"Ample storage",
+"Items stay organised",
+"Clutter-free living room"
+]
+],
+"Living Room|Coffee Table|Milee": [
+[
+"Lift-up top for two users",
+"Two people can work at once",
+"Work or dine together"
+],
+[
+"Walnut finish durable top",
+"Strong, warm surface",
+"Long-lasting table"
+]
+],
+"Living Room|Coffee Table|Milee Coffee Dining": [
+[
+"High-gloss scratch-resistant finish",
+"Top resists marks",
+"Stays new longer"
+],
+[
+"Converts to 4-seater dining",
+"Table for meals too",
+"One table for many uses"
+]
+],
+"Living Room|Coffee Table|Herb": [
+[
+"Walnut base",
+"Warm wood support",
+"Natural look"
+],
+[
+"Black tempered glass top",
+"Strong glass",
+"Sturdy daily-use centrepiece"
+]
+],
+"Living Room|Coffee Table|Pepper": [
+[
+"Walnut veneer",
+"Rich wood look",
+"Elegant set"
+],
+[
+"Solid rubberwood legs",
+"Strong support",
+"Durable tables"
+]
+],
+"Living Room|Coffee Table|Axil": [
+[
+"Deep black stain",
+"Bold finish",
+"Striking look"
+],
+[
+"Circular solid wood",
+"No corners, strong wood",
+"Anchors modern & classic rooms"
+]
+],
+"Living Room|Coffee Table|Elo": [
+[
+"Triangular top",
+"Unique shape",
+"Distinctive table"
+],
+[
+"Warm brown finish",
+"Natural wood look",
+"Reliable everyday piece"
+]
+],
+"Living Room|Coffee Table|Aira": [
+[
+"White quartz top",
+"Strong, elegant surface",
+"Durable, premium look"
+],
+[
+"Available in large and small sizes",
+"Pick the right size",
+"Fits your space"
+]
+],
+"Living Room|Coffee Table|Kiva": [
+[
+"Lower shelf",
+"Extra storage space",
+"Easy storage"
+],
+[
+"Clean timeless lines",
+"Simple design",
+"Fits any décor"
+]
+],
+"Living Room|Coffee Table|Nura": [
+[
+"Spacious top",
+"Room for books and drinks",
+"Practical table"
+],
+[
+"Panel-style base",
+"Architectural look",
+"Calm, stable centrepiece"
+]
+],
+"Living Room|Coffee Table|Ruvo": [
+[
+"Slim vertical supports",
+"Light but strong base",
+"Balanced look"
+],
+[
+"Solid mango wood",
+"Strong natural wood",
+"Refined, long-lasting piece"
+]
+],
+"Living Room|Coffee Table|Ember": [
+[
+"Rounded top",
+"No sharp corners",
+"Safe for families"
+],
+[
+"Curved base",
+"Soft, flowing design",
+"Inviting everyday use"
+]
+],
+"Living Room|Coffee Table|Eira": [
+[
+"Solid mango base",
+"Strong wooden support",
+"Durable table"
+],
+[
+"Travertine stone top",
+"Natural stone, naturally cool",
+"Timeless look"
+]
+],
+"Living Room|Coffee Table|Liora": [
+[
+"Earthy finish",
+"Natural tones",
+"Warm living room"
+],
+[
+"Conical sculptural base",
+"Artistic shape",
+"Stable statement piece"
+]
+],
+"Living Room|Coffee Table|Nami": [
+[
+"Curvy spacious top",
+"Plenty of room",
+"Practical surface"
+],
+[
+"Asymmetrical base",
+"Sculptural look",
+"Balanced, eye-catching table"
+]
+],
+"Living Room|Coffee Table|Orrin": [
+[
+"Emperador marble top",
+"Premium natural stone",
+"Luxurious look"
+],
+[
+"Mango wood legs",
+"Strong wooden support",
+"Durable table"
+]
+],
+"Living Room|Coffee Table|Tessel": [
+[
+"Geometric base",
+"Distinctive design",
+"Eye-catching"
+],
+[
+"Clear circular glass top",
+"Light passes through",
+"Airy minimalist look"
+]
+],
+"Living Room|Coffee Table|Aspen": [
+[
+"Marble pattern",
+"Elegant look",
+"Refined living room"
+],
+[
+"White porcelain tile top",
+"Resists spills and stains",
+"Worry-free daily use"
+]
+],
+"Living Room|Coffee Table|Lumi": [
+[
+"Mango wood curved base",
+"Strong, warm support",
+"Natural look"
+],
+[
+"White marble top",
+"Cool premium stone",
+"Warm wood + cool marble style"
+]
+],
+"Living Room|Corner Table|Tova": [
+[
+"Pedestal base",
+"Small footprint",
+"Fits anywhere"
+],
+[
+"Solid acacia wood",
+"Strong natural wood",
+"Sturdy, long-lasting"
+]
+],
+"Living Room|Corner Table|Harmony": [
+[
+"1.8cm engineered wood",
+"Thick strong panels",
+"Sturdy table"
+],
+[
+"Open + closed storage",
+"Hide and display items",
+"Organised corner"
+]
+],
+"Living Room|Corner Table|Osaka": [
+[
+"1.8cm prelaminated panels",
+"Strong, finished panels",
+"Durable table"
+],
+[
+"Open display shelf",
+"Space for décor",
+"Simple, functional"
+]
+],
+"Living Room|Corner Table|Edward": [
+[
+"Rubberwood base, premium ply top",
+"Strong materials",
+"Sturdy table"
+],
+[
+"Curved legs",
+"Ethnic charm",
+"Classic look"
+]
+],
+"Living Room|Corner Table|Meraki": [
+[
+"Warm shade",
+"Cosy colour",
+"Blends with any décor"
+],
+[
+"Geometric shape",
+"Modern design",
+"Timeless look"
+]
+],
+"Living Room|Corner Table|Splenda Pro": [
+[
+"Rubberwood base",
+"Strong wood",
+"Sturdy table"
+],
+[
+"Gloss top",
+"Smooth, shiny finish",
+"Holds lamp and décor in style"
+]
+],
+"Living Room|Corner Table|Vegas": [
+[
+"Smooth luxurious finish",
+"Premium feel",
+"Elegant piece"
+],
+[
+"Bright colour accent",
+"Adds a pop of colour",
+"Livens up any interior"
+]
+],
+"Living Room|Corner Table|Allan": [
+[
+"Bushes on legs",
+"Protect the floor",
+"No scratches on floor"
+],
+[
+"Disc top",
+"Round, compact surface",
+"Small footprint beside sofa"
+]
+],
+"Living Room|Corner Table|Troika": [
+[
+"Two heights & widths",
+"Tables nest together",
+"Flexible placement"
+],
+[
+"Tripod legs",
+"Stable support",
+"Sturdy, stylish set"
+]
+],
+"Living Room|Corner Table|Skyline": [
+[
+"Knockdown build",
+"Easy to assemble",
+"Hassle-free setup"
+],
+[
+"Compartment storage",
+"Space to store items",
+"Handy, minimal storage"
+]
+],
+"Living Room|Corner Table|Bloom": [
+[
+"Open storage",
+"Room for items",
+"Compact and practical"
+],
+[
+"Ebony base",
+"Dark contrast",
+"Stands out from other furniture"
+]
+],
+"Living Room|Corner Table|Travit": [
+[
+"Airy split design",
+"Lets light flow through",
+"Light, open look"
+],
+[
+"Remini Walnut + Royal Ivory finish",
+"Two-tone contrast",
+"Modern, contemporary mood"
+]
+],
+"Living Room|Corner Table|Reson": [
+[
+"Asymmetric bottom shelf",
+"Space for décor",
+"Practical display"
+],
+[
+"Wood + metal",
+"Strong materials",
+"Elegant and durable"
+]
+],
+"Living Room|Corner Table|Lean": [
+[
+"Robust yet portable",
+"Easy to move",
+"Flexible placement"
+],
+[
+"Curved overhang",
+"Modern shape",
+"Optimal height, modern look"
+]
+],
+"Living Room|Corner Table|EOS": [
+[
+"Cinnamon panels",
+"Warm wood tone",
+"Pleasant look"
+],
+[
+"Glass top",
+"Lets light in",
+"Bright, open feel"
+]
+],
+"Living Room|Corner Table|Nefer": [
+[
+"Curved design with storage",
+"Room for items",
+"Practical table"
+],
+[
+"Black-tinted glass",
+"Bold dark top",
+"Eye-catching statement"
+]
+],
+"Living Room|Corner Table|Silv": [
+[
+"Rubber gaskets on legs",
+"Floor is protected",
+"Scratch-free movement"
+],
+[
+"Open shelves",
+"Space for items",
+"Sturdy, practical table"
+]
+],
+"Living Room|Corner Table|Davy": [
+[
+"Toughened glass top",
+"Strong surface",
+"Durable table"
+],
+[
+"Cincinnati Walnut finish",
+"Warm wood look",
+"Stylish box-shaped design"
+]
+],
+"Living Room|Corner Table|Ontar": [
+[
+"Strong square build",
+"Sturdy structure",
+"Long-lasting"
+],
+[
+"Castors",
+"Rolls easily",
+"Easy to move"
+]
+],
+"Living Room|Corner Table|Luna": [
+[
+"Crescent legs",
+"Distinctive curved legs",
+"Stylish look"
+],
+[
+"Marble-pattern gloss top",
+"Smooth surface",
+"Easy to clean"
+]
+],
+"Living Room|Corner Table|Gracia": [
+[
+"Black backdrop",
+"Display items stand out",
+"Showcases décor"
+],
+[
+"Slim shelf",
+"Extra storage space",
+"Elegant, warm look"
+]
+],
+"Living Room|Corner Table|Frappe": [
+[
+"Black lacquer MDF + rubberwood",
+"Smooth finish on strong base",
+"Durable and stylish"
+],
+[
+"Compact size",
+"Takes little space",
+"Extra surface without crowding"
+]
+],
+"Living Room|Corner Table|Jaxon": [
+[
+"Removable panel",
+"Easy access inside",
+"Cords are reachable"
+],
+[
+"Cable compartments",
+"Wires stay hidden",
+"Clutter-free workspace"
+]
+],
+"Living Room|Corner Table|Milee": [
+[
+"Side panel storage",
+"Space for items",
+"Practical table"
+],
+[
+"Cable organising",
+"Wires stay tidy",
+"Neat, functional space"
+]
+],
+"Living Room|Corner Table|Orth": [
+[
+"2 shelves for décor",
+"Display space",
+"Personal styling"
+],
+[
+"Glass + wood in contrasting finishes",
+"Striking contrast",
+"Works against wall or standalone"
+]
+],
+"Living Room|Corner Table|Herb": [
+[
+"Black glass top",
+"Sleek surface",
+"Modern look"
+],
+[
+"Compact size",
+"Fits tight corners",
+"Holds lamps, plants and drinks"
+]
+],
+"Living Room|Corner Table|Aspen": [
+[
+"White porcelain top",
+"Wipes clean easily",
+"Easy to wipe spills"
+],
+[
+"Marble pattern",
+"Elegant look",
+"Fits quiet corners in style"
+]
+],
+"Living Room|Corner Table|Axil": [
+[
+"Fluted base",
+"Sculptural detail",
+"Artistic look"
+],
+[
+"Solid wood",
+"Strong material",
+"Suits modern or classic décor"
+]
+],
+"Living Room|Corner Table|Tessel": [
+[
+"Offset squares base",
+"Geometric design",
+"Calm balance"
+],
+[
+"Glass top",
+"Airy, minimal look",
+"Light feel in small spaces"
+]
+],
+"Living Room|Display / Media Units|Opulent V2": [
+[
+"Sheesham frame",
+"Strong wood",
+"Durable unit"
+],
+[
+"Walnut legs",
+"Raised design",
+"Clearance for easy cleaning"
+]
+],
+"Living Room|Display / Media Units|Octane Display Unit": [
+[
+"Alternating shelves + framed boxes",
+"Varied display spaces",
+"Personal display"
+],
+[
+"Open grid geometry",
+"Light, airy look",
+"Stable, stylish unit"
+]
+],
+"Living Room|Display / Media Units|Cinq": [
+[
+"Tubular steel frames",
+"Strong, slim support",
+"Durable modules"
+],
+[
+"Media units, sideboards & glass cabinets",
+"Many module choices",
+"Build your own storage system"
+]
+],
+"Living Room|Display / Media Units|Meraki Series": [
+[
+"Rear curve fits wall skirting",
+"Sits flush against the wall",
+"Neat, gap-free fit"
+],
+[
+"Premium laminate (PLT)",
+"Strong, finished surface",
+"Neat media storage"
+]
+],
+"Living Room|Display / Media Units|Flicker V2": [
+[
+"Fits up to 45\" TV",
+"Right size for most TVs",
+"Good TV setup"
+],
+[
+"Carved shutter",
+"Hidden storage with detail",
+"Mix of open & hidden storage"
+]
+],
+"Living Room|Display / Media Units|Reve Display Unit": [
+[
+"Open shelves",
+"Kids reach their books & toys",
+"Kids learn to organise"
+],
+[
+"Soft shapes, calming tones",
+"Gentle look",
+"Calm kids' room"
+]
+],
+"Living Room|Display / Media Units|Display Expo Large": [
+[
+"Hettich hinges",
+"Smooth, reliable doors",
+"Long-lasting shutters"
+],
+[
+"Glass shutters",
+"Display items safely",
+"Economical display unit"
+]
+],
+"Living Room|Display / Media Units|Display Expo Small": [
+[
+"Hettich hinges",
+"Smooth door movement",
+"Durable shutters"
+],
+[
+"Metal handles",
+"Strong grip",
+"Perfect for compact or large rooms"
+]
+],
+"Living Room|Display / Media Units|Display Media Unit 1": [
+[
+"Closed drawer",
+"Hidden storage",
+"Keeps items safe"
+],
+[
+"Glass shutters",
+"Show china, décor or books",
+"Durable, economical showcase"
+]
+],
+"Living Room|Display / Media Units|Display Media Unit 2": [
+[
+"Hettich hinges",
+"Smooth, reliable doors",
+"Long-lasting unit"
+],
+[
+"Glass shutters",
+"Display items safely",
+"Value-for-money classic design"
+]
+],
+"Living Room|HEC & TV Units|Sienna": [
+[
+"Warm wood + warm grey laminate",
+"Balanced colour mix",
+"Modern look"
+],
+[
+"Compact design",
+"Takes less space",
+"Value for money in urban homes"
+]
+],
+"Living Room|HEC & TV Units|Alessa": [
+[
+"Soft curved design",
+"No sharp straight edges",
+"Gentle neo-modern look"
+],
+[
+"TV + display unit",
+"Complete entertainment setup",
+"Godrej quality for urban homes"
+]
+],
+"Living Room|HEC & TV Units|Osiris": [
+[
+"LED lights",
+"Lights up the display",
+"Showcases items"
+],
+[
+"Gold-finish legs",
+"Premium accent",
+"Timeless all-in-one unit"
+]
+],
+"Living Room|HEC & TV Units|Senate": [
+[
+"Warm lights",
+"Soft glow on display",
+"Cosy ambience"
+],
+[
+"Symmetric design",
+"Balanced look",
+"Stylish living room set-up"
+]
+],
+"Living Room|HEC & TV Units|Europa": [
+[
+"TV unit + display unit",
+"Complete media setup",
+"Organised living room"
+],
+[
+"Minimal contemporary forms",
+"Clean look",
+"Blends with modern & traditional homes"
+]
+],
+"Living Room|HEC & TV Units|Celestine V2": [
+[
+"Open display + closed storage",
+"Show some, hide some",
+"Hides clutter"
+],
+[
+"Dual-tone wood finish",
+"Visual interest",
+"Stylish living room"
+]
+],
+"Bedroom|Bed Sets|Waldorf Wardrobe Series": [
+[
+"Motion-sensing LED lights",
+"Light turns on when you open",
+"See clothes clearly"
+],
+[
+"8 door designs & 5 carcass shades",
+"Wide choice of looks",
+"Personalised wardrobe"
+]
+],
+"Bedroom|Bed Sets|Aero 2.0 Bed Set": [
+[
+"Under-bed storage + top shelf",
+"Lots of storage space",
+"Organised bedroom"
+],
+[
+"Valigny oak finish",
+"Warm wood look",
+"Everything within reach in style"
+]
+],
+"Bedroom|Bed Sets|Kalista Series": [
+[
+"Matching Kalista bed set",
+"Same design across pieces",
+"Coordinated look"
+],
+[
+"2-door, 3-door & drawer wardrobes",
+"Pick the storage you need",
+"Complete bedroom set"
+]
+],
+"Bedroom|Bed Sets|Ray Bed Set": [
+[
+"2 openable compartments + open shelf",
+"Storage in the headboard",
+"Bedside essentials stored"
+],
+[
+"Available in King and Queen",
+"Pick your size",
+"Fits your bedroom"
+]
+],
+"Bedroom|Bed Sets|Grande Advance Bed Set": [
+[
+"Linear wood-cut signature",
+"Distinctive classic design",
+"Vintage look"
+],
+[
+"Solid Sheesham",
+"Strong natural wood",
+"Strong, classic bedroom set"
+]
+],
+"Bedroom|Bed Sets|Zurina Bed Set": [
+[
+"18mm engineered wood boards",
+"Thick, strong boards",
+"Strong build"
+],
+[
+"Melamine finish",
+"Durable surface",
+"Long-lasting bed set"
+]
+],
+"Bedroom|Bed Sets|Genesys Series": [
+[
+"Customisable storage options",
+"Plan storage your way",
+"Fits your needs"
+],
+[
+"Pairs with Allura/Arcadia/Grove beds",
+"Matching designs",
+"Cohesive bedroom set"
+]
+],
+"Bedroom|Bed Sets|Allura Bed Set": [
+[
+"Matches wardrobe, dresser, bedside table",
+"Complete matching set",
+"Cohesive bedroom"
+],
+[
+"Available in King and Queen",
+"Pick your size",
+"Fits your room"
+]
+],
+"Bedroom|Bed Sets|Arcadia Bed Set": [
+[
+"Pairs with Genesys wardrobes",
+"Matching storage",
+"Cohesive bedroom"
+],
+[
+"Contrast white panel",
+"Fresh accent",
+"Elegant look"
+]
+],
+"Bedroom|Bed Sets|Eden Bedroom Set": [
+[
+"Under-bed drawer with box compartments",
+"Organised storage",
+"Items easy to find"
+],
+[
+"Fully cushioned headboard",
+"Soft to lean on",
+"Comfortable reading in bed"
+]
+],
+"Bedroom|Bed Sets|Utopia Bed Set": [
+[
+"Synthetic leather headboard",
+"Soft and easy to clean",
+"Comfortable backrest"
+],
+[
+"Natural Sheesham grain",
+"Warm wood look",
+"Durable, warm bedroom"
+]
+],
+"Bedroom|Bed Sets|Goldust V2 Bed Set": [
+[
+"Bedside table + dresser included",
+"Complete set",
+"Coordinated bedroom"
+],
+[
+"Rustic + contemporary style",
+"Blends old and new",
+"Natural warm finish"
+]
+],
+"Bedroom|Bed Sets|Grove Nx Bed Set": [
+[
+"Matching bedside table + wardrobe",
+"Coordinated pieces",
+"Cohesive stylish set"
+],
+[
+"Available in King and Queen",
+"Pick your size",
+"Fits your room"
+]
+],
+"Bedroom|Bed Sets|Apex Nx Bed Set": [
+[
+"Divided under-bed storage",
+"Items stay sorted",
+"Organised bedroom"
+],
+[
+"Available in King and Queen",
+"Pick your size",
+"Fits your room"
+]
+],
+"Bedroom|Bed Sets|Adriana Bed Set": [
+[
+"Steel channel understructure",
+"Strong support",
+"Long-lasting bed"
+],
+[
+"Under-storage",
+"Space under the bed",
+"Organised storage"
+]
+],
+"Bedroom|Bed Sets|Alina Nx Bed": [
+[
+"Tufted V-shape synthetic leather headboard",
+"Soft and wipeable",
+"Easy to clean"
+],
+[
+"Walnut finish",
+"Warm wood look",
+"Stylish bedroom"
+]
+],
+"Bedroom|Bed Sets|Zion Bed": [
+[
+"Open shelf",
+"Space for bedside items",
+"Things within reach"
+],
+[
+"Walnut finish",
+"Warm wood look",
+"Contemporary bedroom"
+]
+],
+"Bedroom|Bed Sets|Adria Bed Set": [
+[
+"Metal frame",
+"Strong structure",
+"Stable bed"
+],
+[
+"Minimal headboard",
+"Clean, compact look",
+"Space-efficient design"
+]
+],
+"Bedroom|Bed Sets|Lumin Bed": [
+[
+"Adjustable reading light",
+"Light where you need it",
+"Read without disturbing others"
+],
+[
+"Wireless charging side tables",
+"Charge phone without cables",
+"Smart, clutter-free bedroom"
+]
+],
+"Bedroom|Bed Sets|Ergonest Bed": [
+[
+"Magnetic lumbar & head cushions",
+"Cushions stay in place",
+"Comfortable support"
+],
+[
+"Individual incline 3°–80°",
+"Each side adjusts separately",
+"Partner can sleep flat while you read"
+]
+],
+"Bedroom|Bed Sets|Kyro Bed": [
+[
+"Rounded corners",
+"No sharp edges",
+"Safe in the bedroom"
+],
+[
+"4-inch floor clearance",
+"Space under bed",
+"Easy cleaning"
+]
+],
+"Bedroom|Bed Sets|Lush Bed": [
+[
+"Lift-up/pull-out storage",
+"Easy access storage",
+"Organised bedroom"
+],
+[
+"Rounded corners",
+"No sharp edges",
+"Safe, soft and elegant"
+]
+],
+"Bedroom|Bed Sets|Muse Bed": [
+[
+"Lift-up/pull-out storage",
+"Space under the bed",
+"Practical storage"
+],
+[
+"Rounded corners",
+"No sharp edges",
+"Safe, cosy bedroom"
+]
+],
+"Bedroom|Bed Sets|Elio Bed": [
+[
+"Recessed floating base",
+"Bed appears to float",
+"Room feels lighter and bigger"
+],
+[
+"Fully upholstered",
+"Soft all around",
+"Comfortable, modern look"
+]
+],
+"Bedroom|Bed Sets|Zyra Bed": [
+[
+"Clean modern silhouette",
+"Simple lines",
+"Uncluttered bedroom"
+],
+[
+"Padded wraparound headboard",
+"Soft support on all sides",
+"Comfortable to lean back"
+]
+],
+"Bedroom|Bed Sets|Oaklyn Bed": [
+[
+"Bedside table available",
+"Matching storage",
+"Coordinated bedroom"
+],
+[
+"Rubberwood",
+"Strong natural wood",
+"Restful, durable bed"
+]
+],
+"Bedroom|Bed Sets|Gracella Bed": [
+[
+"Full-length partition",
+"Storage divided neatly",
+"Neat organisation"
+],
+[
+"Soft upholstery",
+"Comfortable to lean on",
+"Cosy bedroom"
+]
+],
+"Bedroom|Bed Sets|Mollie Bed": [
+[
+"Adjustable headrest",
+"Set the angle you like",
+"Relaxed lounging"
+],
+[
+"Smooth hydraulic storage",
+"Lifts with little effort",
+"Easy access to stored items"
+]
+],
+"Bedroom|Bed Sets|Rubik Bed": [
+[
+"Rounded corners",
+"No sharp edges",
+"Safe in the bedroom"
+],
+[
+"3 storage compartments",
+"Items stay sorted",
+"Organised storage"
+]
+],
+"Bedroom|Bed Sets|Summit Bed": [
+[
+"Quilted headboard",
+"Soft to lean on",
+"Comfortable reading"
+],
+[
+"Rounded corners",
+"No sharp edges",
+"Safe, practical bed"
+]
+],
+"Bedroom|Bed Sets|Cove Bed": [
+[
+"Carved headboard",
+"Decorative detail",
+"Warm traditional look"
+],
+[
+"Available in King and Queen + bedside table",
+"Choose your size",
+"Complete everyday bedroom"
+]
+],
+"Bedroom|Bed Sets|Sova Bed": [
+[
+"Full hydraulic storage",
+"Whole base lifts easily",
+"Easy access to storage"
+],
+[
+"MDF-pinewood panel",
+"Strong structure",
+"Durable bed"
+]
+],
+"Bedroom|Bed Sets|Stellar Bed": [
+[
+"Half-hydraulic + box storage",
+"Two kinds of storage",
+"Flexible storage"
+],
+[
+"Adjustable headrest",
+"Set the angle you like",
+"Comfortable sitting up"
+]
+],
+"Bedroom|Bed Sets|Luna Bed": [
+[
+"Adjustable headrest",
+"Set your angle",
+"Comfortable reading"
+],
+[
+"Blue synthetic leather",
+"Wipes clean",
+"Easy to maintain"
+]
+],
+"Bedroom|Bed Sets|Celestia Bed": [
+[
+"Single-stitch detail",
+"Neat tailored look",
+"Elegant bed"
+],
+[
+"3 storage compartments",
+"Items sorted",
+"Organised storage"
+]
+],
+"Bedroom|Bed Sets|Sketch Bed": [
+[
+"Bedside table with drawer",
+"Storage at the bedside",
+"Things within reach"
+],
+[
+"Carved head & tailboard",
+"Decorative detail",
+"Classic, strong bed"
+]
+],
+"Bedroom|Bed Sets|Fiona Bed": [
+[
+"Optional under-storage",
+"Add storage if needed",
+"Flexible choice"
+],
+[
+"Metal structure",
+"Strong frame",
+"Easy to maintain, long life"
+]
+],
+"Bedroom|Bed Sets|Zyne Series": [
+[
+"Hidden hardware",
+"No visible handles",
+"Clean, calm look"
+],
+[
+"Generous storage",
+"Room for many items",
+"Organised bedroom"
+]
+],
+"Bedroom|Bed Sets|Conflux Bed": [
+[
+"Ledge behind headboard",
+"Space to keep items",
+"Display space"
+],
+[
+"Twin cushions on headboard",
+"Soft back support",
+"Comfortable for TV and reading"
+]
+],
+"Bedroom|Bed Sets|Elys Bed": [
+[
+"2 shelves + top ledge in headboard",
+"Storage at the bed",
+"Books and phones within reach"
+],
+[
+"Warm wood-look finish",
+"Natural feel",
+"Organised, warm bedside"
+]
+],
+"Bedroom|Bed Sets|Stud Bed": [
+[
+"Inclined headboard",
+"Angled for sitting up",
+"Ergonomic back support"
+],
+[
+"Cushioned headboard",
+"Soft to lean on",
+"Comfortable reading and TV"
+]
+],
+"Bedroom|Bed Sets|Chime Bed": [
+[
+"Half pneumatic storage",
+"Lifts with less effort",
+"Easy access to stored items"
+],
+[
+"Flute-style PVC-foil headboard",
+"Modern textured look",
+"Stylish bedroom"
+]
+],
+"Bedroom|Bed Sets|Solara Bed": [
+[
+"Integrated under-bed storage",
+"Space beneath the bed",
+"Organised bedroom"
+],
+[
+"Synthetic leather with piping",
+"Neat, wipeable finish",
+"Easy upkeep"
+]
+],
+"Bedroom|Bed Sets|Zenith Bed": [
+[
+"Low-profile flat panel",
+"Compact design",
+"Fits studios and guest rooms"
+],
+[
+"Open headboard with 2 compartments",
+"Storage at the bed",
+"Things within reach"
+]
+],
+"Bedroom|Bed Sets|Reve Bed": [
+[
+"Rounded edges",
+"No sharp corners",
+"Safe for children"
+],
+[
+"Cosy nook design",
+"Child feels secure",
+"Safe play and rest"
+]
+],
+"Bedroom|Upmods® Bed|Beleza": [
+[
+"LED strip",
+"Soft lighting",
+"Relaxing ambience"
+],
+[
+"Wood colour options",
+"Choose your finish",
+"Luxurious, personalised bed"
+]
+],
+"Bedroom|Upmods® Bed|Elemy": [
+[
+"Contrast cushioning",
+"Soft and stylish",
+"Comfortable backrest"
+],
+[
+"Neutral palette with warm wood",
+"Calm colours",
+"Fits contemporary bedrooms"
+]
+],
+"Bedroom|Upmods® Bed|Marcel": [
+[
+"LED lights",
+"Light at the headboard",
+"Night reading"
+],
+[
+"Headboard storage",
+"Space for items",
+"Books and accessories within reach"
+]
+],
+"Bedroom|Upmods® Bed|Glory": [
+[
+"Y-tufted tall cushioned headboard",
+"Soft, grand headboard",
+"Comfortable backrest"
+],
+[
+"LED strip with dimmer",
+"Adjust the brightness",
+"Set the mood you like"
+]
+],
+"Bedroom|Upmods® Bed|Willow": [
+[
+"Drop-down storage",
+"Hidden storage",
+"Clutter-free bedroom"
+],
+[
+"Angled soft-foam headboard",
+"Supports the back",
+"Comfortable sitting up"
+]
+],
+"Bedroom|Upmods® Bed|Electra": [
+[
+"Twin cushions conceal storage",
+"Storage behind cushions",
+"Hidden, handy space"
+],
+[
+"Top ledge",
+"Space for remote and small items",
+"Things within reach"
+]
+],
+"Bedroom|Upmods® Bed|Stash": [
+[
+"Tilted headboard",
+"Angled for sitting",
+"Comfortable backrest"
+],
+[
+"High-gloss PU frame",
+"Smooth, glossy finish",
+"Stylish, easy-care bed"
+]
+],
+"Bedroom|Upmods® Bed|Lattice": [
+[
+"Open compartments",
+"Storage at the headboard",
+"Phones and accessories at hand"
+],
+[
+"Upholstered headboard",
+"Soft to lean on",
+"Comfortable bed"
+]
+],
+"Bedroom|Upmods® Bed|Trove": [
+[
+"Sliding grey panels",
+"Hide storage behind",
+"Clutter-free look"
+],
+[
+"Open shelf",
+"Space for books",
+"Simple linear look"
+]
+],
+"Bedroom|Upmods® Bed|Lind": [
+[
+"Beige leatherette cushions",
+"Soft and wipeable",
+"Comfortable backrest"
+],
+[
+"Wood backdrop",
+"Warm contrast",
+"Sophisticated look"
+]
+],
+"Bedroom|Upmods® Bed|N'chant": [
+[
+"Easy to wipe PU headboard",
+"Cleans quickly",
+"Low maintenance"
+],
+[
+"Vintage-style corner",
+"Classic detail",
+"Adds personality"
+]
+],
+"Bedroom|Upmods® Bed|Squadro": [
+[
+"Solid dark wood finish",
+"Rich, deep colour",
+"Bold look"
+],
+[
+"Geometric pattern",
+"Distinctive design",
+"Sturdy statement bed"
+]
+],
+"Bedroom|Upmods® Bed|Eudora": [
+[
+"Matching bedside table + dresser",
+"Complete set",
+"Coordinated bedroom"
+],
+[
+"Sonoma Oak + Cinnamon finish",
+"Warm two-tone wood",
+"Timeless look"
+]
+],
+"Bedroom|Upmods® Bed|Chocolate": [
+[
+"Pairs with wardrobe, dresser, study table, chest",
+"Matching pieces",
+"Complete room look"
+],
+[
+"Chocolate-bar styling",
+"Playful design",
+"Personalised room"
+]
+],
+"Bedroom|Upmods® Bed|Perch": [
+[
+"Membrane foil finish",
+"Easy to clean",
+"Low maintenance"
+],
+[
+"Branch-inspired line pattern",
+"Nature-inspired look",
+"Unique bedroom style"
+]
+],
+"Bedroom|Upmods® Bed|Trio": [
+[
+"Neutral hues",
+"Calm colours",
+"Harmonious look"
+],
+[
+"3 coordinated cushions",
+"Soft backrest",
+"Comfortable sitting"
+]
+],
+"Bedroom|Upmods® Bed|Bedside Table": [
+[
+"2 spacious drawers",
+"Room for personal items",
+"Items within reach"
+],
+[
+"Many colour/finish options",
+"Match your bed",
+"Coordinated bedroom"
+]
+],
+"Bedroom|Upmods® Bed|Dresser": [
+[
+"Bangle holders",
+"Jewellery stays organised",
+"Easy to find"
+],
+[
+"Slide-in stool",
+"Stool tucks away",
+"Saves floor space"
+]
+],
+"Bedroom|Single Beds|Pearl Bed": [
+[
+"Smooth finish",
+"No rough surfaces",
+"Safe for kids"
+],
+[
+"Curved edges",
+"No sharp corners",
+"Classy and safe"
+]
+],
+"Bedroom|Single Beds|Opal Pro Bed": [
+[
+"Black metal frame",
+"Strong, slim build",
+"Long-lasting bed"
+],
+[
+"Thin legs",
+"Light look",
+"Room feels bigger"
+]
+],
+"Bedroom|Single Beds|EQ Bed": [
+[
+"Tubular steel frame",
+"Strong structure",
+"Durable bed"
+],
+[
+"Part of the EQ range",
+"Coordinated range",
+"Value for money"
+]
+],
+"Bedroom|Single Beds|Esca": [
+[
+"Curved head & footboards",
+"Stylish shape",
+"Elegant bed"
+],
+[
+"Rounded rods",
+"No sharp edges",
+"Safe and stable"
+]
+],
+"Bedroom|Sofa Bed|Diwan V2 Bed": [
+[
+"Minimal design",
+"Simple look",
+"Fits any room"
+],
+[
+"Works in living, guest or compact rooms",
+"Flexible use",
+"Seating by day, bed by night"
+]
+],
+"Home Storage|Auraline|Auraline": [
+[
+"Adjustable shelves",
+"Set shelf height",
+"Flexible storage"
+],
+[
+"LED in Premium variants",
+"Light inside",
+"See clothes clearly"
+]
+],
+"Home Storage|Auraline|Auraline Enov": [
+[
+"3-point lock",
+"Door locks at three points",
+"More secure storage"
+],
+[
+"2 bottom drawers + skirting drawer",
+"Extra storage",
+"Organised wardrobe"
+]
+],
+"Home Storage|Auraline|Auraline Ele": [
+[
+"Double-walled doors",
+"Strong doors",
+"Durable wardrobe"
+],
+[
+"Lowered hanging rod",
+"Easy to reach",
+"Roomy and easy to use"
+]
+],
+"Home Storage|Auraline|Digital Printed Range - Auraline": [
+[
+"3-point lock",
+"Secure door locking",
+"Safe storage"
+],
+[
+"Matt/textured finish",
+"Premium look",
+"Wardrobe that doubles as décor"
+]
+],
+"Home Storage|Centurion|Centurion": [
+[
+"Velvet-lined secret compartment",
+"Hidden, soft-lined space",
+"Jewellery stays safe"
+],
+[
+"Pull-out hanger",
+"Clothes easy to reach",
+"Organised almirah"
+]
+],
+"Home Storage|Centurion|Centurion Plus": [
+[
+"4 motion-sensor lights",
+"Lights on when you open",
+"Easy to find items"
+],
+[
+"Jewellery drawers + secret locker",
+"Valuables stored separately",
+"Safe, organised storage"
+]
+],
+"Home Storage|Centurion|Centurion Plus With Mirror": [
+[
+"Brass strips",
+"Premium detail",
+"Elegant look"
+],
+[
+"Motion lights",
+"Lights turn on automatically",
+"Easy to find items"
+]
+],
+"Home Storage|Wardrobe H1|Wardrobe H1": [
+[
+"Secret compartment",
+"Hidden space",
+"Valuables stay hidden"
+],
+[
+"Locker",
+"Separate lockable space",
+"Safe for documents and valuables"
+]
+],
+"Home Storage|Slide N Store|Slide N Store": [
+[
+"Non-protruding steel handles",
+"Nothing sticks out",
+"Safe for kids"
+],
+[
+"Shelves + drawers",
+"Organised storage",
+"Neat wardrobe"
+]
+],
+"Home Storage|Aceline|Aceline": [
+[
+"Vibrant colours",
+"Bright colour choice",
+"Cheerful room"
+],
+[
+"Sturdy double-layer doors",
+"Strong doors",
+"Long-lasting wardrobe"
+]
+],
+"Home Storage|Aceline|Aceline Premium": [
+[
+"Locker + drawer",
+"Separate secure space",
+"Valuables safe"
+],
+[
+"Hanging rack",
+"Clothes stay crease-free",
+"Neat clothes storage"
+]
+],
+"Home Storage|Aceline|Digital Printed Range - Aceline": [
+[
+"Hidden locker",
+"Secret storage",
+"Valuables safe"
+],
+[
+"Removable skirting",
+"Easy cleaning",
+"Neat bedroom"
+]
+],
+"Home Storage|Neolite|Neolite": [
+[
+"Flush handle",
+"Nothing sticks out",
+"Sleek, safe design"
+],
+[
+"Slam-shut lock",
+"Locks as the door closes",
+"Secure storage"
+]
+],
+"Home Storage|Storwel|Storwel Ace": [
+[
+"Welded body",
+"Strong structure",
+"Sturdy almirah"
+],
+[
+"Slim design",
+"Takes less floor space",
+"Maximum storage in minimum space"
+]
+],
+"Home Storage|StorEase|StorEase": [
+[
+"Robust lock",
+"Secure storage",
+"Safe for valuables"
+],
+[
+"Shelves + hanging rods",
+"Organised storage",
+"Flexible home or office use"
+]
+],
+"Home Storage|Storwel|Storwel M2": [
+[
+"Internal locker with own key",
+"Separate secure space",
+"Valuables safe"
+],
+[
+"Hardened CRCA steel",
+"Very strong",
+"Strong, secure storage"
+]
+],
+"Home Storage|Orane|Orane": [
+[
+"Recessed handle",
+"Nothing sticks out",
+"Clean, safe look"
+],
+[
+"Internal locker",
+"Secure space",
+"Valuables stay safe"
+]
+],
+"Home Storage|Kidmax NX|Kidmax NX": [
+[
+"Ball-bearing drawer",
+"Smooth sliding",
+"Easy for kids"
+],
+[
+"4 themes",
+"Fun designs",
+"Kids love their wardrobe"
+]
+],
+"Home Storage|Ultraline NX|Ultraline NX": [
+[
+"Integrated locker",
+"Secure space inside",
+"Valuables safe"
+],
+[
+"2 & 3 door options",
+"Choose your size",
+"Good for studios and families"
+]
+],
+"Home Storage|Kreation X3|Kreation X3": [
+[
+"Lockers available",
+"Secure storage",
+"Valuables safe"
+],
+[
+"Multi-function modules",
+"Many uses",
+"Custom storage for any room"
+]
+],
+"Home Storage|Kreation X3|Kreation X3 Range": [
+[
+"Display units with lights",
+"Showcase items",
+"Lit display"
+],
+[
+"Double-layer doors",
+"Strong doors",
+"Durable, custom wardrobe set"
+]
+],
+"Home Storage|Slimline|Slimline 2SH": [
+[
+"Optional mirror",
+"Add a mirror if needed",
+"Dress conveniently"
+],
+[
+"Wide colour range",
+"Pick your colour",
+"Matches young tastes"
+]
+],
+"Home Storage|Slimline|Slimline 4SH": [
+[
+"Dual-colour options",
+"Choose colour combos",
+"Stylish wardrobe"
+],
+[
+"4 shelves",
+"More compartments",
+"Organised small-family storage"
+]
+],
+"Home Storage|Slimline|Slimline 2 Door Locker": [
+[
+"Minimal design",
+"Clean look",
+"Fits any room"
+],
+[
+"Many colours",
+"Choose your shade",
+"Matches your décor"
+]
+],
+"Home Storage|Slimline|Slimline 2 Door Locker + Drawer": [
+[
+"Drawer",
+"Extra small storage",
+"Organised items"
+],
+[
+"Compact 2-door size",
+"Fits any corner",
+"Space-saving storage"
+]
+],
+"Home Storage|Slimline|Slimline 3 Door Locker": [
+[
+"Optional mirror",
+"Add a mirror",
+"Dress conveniently"
+],
+[
+"Internal locker",
+"Secure space",
+"Valuables stay safe"
+]
+],
+"Home Storage|Slimline|Slimline 3 Door Locker + Drawer": [
+[
+"Internal double drawers",
+"Extra storage inside",
+"Organised accessories"
+],
+[
+"Many colour options",
+"Choose your shade",
+"Matches your room"
+]
+],
+"Home Storage|Slimline|Slimline Blend": [
+[
+"Push-to-open doors",
+"No handles needed",
+"Sleek look"
+],
+[
+"Removable baskets",
+"Flexible storage",
+"Organised clothes and items"
+]
+],
+"Home Storage|Slimline|Slimline Dual": [
+[
+"Full mirror",
+"See yourself fully",
+"Dress easily"
+],
+[
+"Integrated locks",
+"Secure storage",
+"Safe for valuables"
+]
+],
+"Home Storage|Slimline|Slimline Minor Locker": [
+[
+"Locker",
+"Secure storage",
+"Valuables safe"
+],
+[
+"Compact height (137 cm)",
+"Fits small spaces",
+"Good for small offices and homes"
+]
+],
+"Home Storage|Slimline|Slimline Minor 2S": [
+[
+"2 shelves",
+"Space for boxes",
+"Large items stored"
+],
+[
+"Compact height (137 cm)",
+"Fits small spaces",
+"Fits any corner"
+]
+],
+"Home Storage|Slimline|Digital Printed Range - Slimline": [
+[
+"CRCA steel",
+"Strong body",
+"Durable wardrobe"
+],
+[
+"Optional locker + drawer",
+"Secure space",
+"Valuables stay safe"
+]
+],
+"Home Storage|Slimline|Slimline XL 2 Door": [
+[
+"Levellers",
+"Adjust for uneven floors",
+"Wardrobe stays straight"
+],
+[
+"Locker",
+"Secure space",
+"Valuables stay safe"
+]
+],
+"Home Storage|Slimline|Slimline XL 3 Door Locker + Drawer": [
+[
+"2 lockers",
+"Separate secure spaces",
+"Each person's valuables safe"
+],
+[
+"Vanity drawer",
+"Space for accessories",
+"Organised dressing"
+]
+],
+"Home Storage|Slimline|Slimline XL 3 Door Locker": [
+[
+"Locker",
+"Secure space",
+"Valuables safe"
+],
+[
+"Hanger zones",
+"Clothes hang neatly",
+"Crease-free clothes"
+]
+],
+"Home Storage|Slimline|Slimline Dresser": [
+[
+"Bangle holders",
+"Jewellery organised",
+"Easy to find"
+],
+[
+"2 lockable drawers",
+"Secure space",
+"Valuables safe"
+]
+],
+"Home Storage|Accessories|Accessories": [
+[
+"Mirror shapes: Straight, Wave, Star, Glint",
+"Choose a style",
+"Personal touch"
+],
+[
+"Fits many wardrobe ranges",
+"Works with your wardrobe",
+"Easy dresser upgrade"
+]
+],
+"Occasional Furniture|Shoe Cabinet|S29 2.0 Shoe Cabinet": [
+[
+"Seating unit",
+"Sit while wearing shoes",
+"More comfortable"
+],
+[
+"Tilted shelves",
+"Shoes easy to see",
+"Quick to pick a pair"
+]
+],
+"Occasional Furniture|Shoe Cabinet|Meraki Shoe Cabinet": [
+[
+"Compact size",
+"Takes less space",
+"Fits small rooms"
+],
+[
+"Clean wood finish",
+"Simple look",
+"Matches all interior styles"
+]
+],
+"Occasional Furniture|Shoe Cabinet|Step-in Tier Shoe Cabinet": [
+[
+"Wall-mountable",
+"No floor space used",
+"Saves floor space"
+],
+[
+"CRCA steel",
+"Strong body",
+"Durable cabinet"
+]
+],
+"Occasional Furniture|Shoe Cabinet|Shoe Cabinet 203M": [
+[
+"Cushion top",
+"Doubles as a seat",
+"Sit while wearing shoes"
+],
+[
+"Melamine-faced chipboard",
+"Durable surface",
+"Long-lasting cabinet"
+]
+],
+"Occasional Furniture|Shoe Cabinet|Shoe Cabinet 202M Advance": [
+[
+"Compact size",
+"Fits small spaces",
+"Perfect for foyer"
+],
+[
+"Cushion top",
+"Small seat",
+"Sit while wearing shoes"
+]
+],
+"Occasional Furniture|Shoe Cabinet|Brogan Shoe Cabinet": [
+[
+"Lockable",
+"Shoes stay secure",
+"Safe storage"
+],
+[
+"German hardware",
+"Smooth, durable fittings",
+"Long-lasting cabinet"
+]
+],
+"Occasional Furniture|Shoe Cabinet|Cinq Shoe Cabinet": [
+[
+"Perforated metal shelves",
+"Air flows through",
+"Shoes stay fresh"
+],
+[
+"Closed compartments",
+"Shoes hidden",
+"Neat entryway"
+]
+],
+"Occasional Furniture|Shoe Cabinet|Sienna Shoe Cabinet": [
+[
+"Open display + top cabinet",
+"Space for keys and parcels",
+"Everything at the door"
+],
+[
+"Tall slim unit",
+"Fits corners",
+"Saves floor space"
+]
+],
+"Occasional Furniture|Study Room|Adria Workdesk & Study Table": [
+[
+"Storage drawer",
+"Space for accessories",
+"Organised desk"
+],
+[
+"Large top",
+"Room to work",
+"Fits study or home office"
+]
+],
+"Occasional Furniture|Study Room|Chocolate V2 Study Table": [
+[
+"Matches Chocolate V2 bed set & wardrobe",
+"Coordinated room",
+"Complete look"
+],
+[
+"2 drawers + shelves",
+"Lots of storage",
+"Organised stationery"
+]
+],
+"Occasional Furniture|Study Room|EQ Study Table": [
+[
+"Drawer",
+"Storage space",
+"Organised desk"
+],
+[
+"Angular metal legs",
+"Strong support",
+"Sturdy reading desk"
+]
+],
+"Occasional Furniture|Study Room|Excella 2": [
+[
+"Memory presets",
+"Saves your heights",
+"One-touch adjustment"
+],
+[
+"USB port + drawer",
+"Charge devices, store items",
+"Smart, organised desk"
+]
+],
+"Occasional Furniture|Study Room|Reve Study Table": [
+[
+"Storage cabinet",
+"Space for books",
+"Organised study"
+],
+[
+"Dual-tone finish",
+"Cheerful look",
+"Cosy study corner"
+]
+],
+"Occasional Furniture|Study Room|Octane Gaming Table": [
+[
+"Monitor stand",
+"Screen at eye level",
+"Better posture"
+],
+[
+"Headphone hooks",
+"Headphones within reach",
+"Organised gaming setup"
+]
+],
+"Occasional Furniture|Home Seating|Raffin Swivel Chair": [
+[
+"Curved synthetic leather",
+"Wraps around you",
+"Comfortable seat"
+],
+[
+"Compact seat",
+"Fits small spaces",
+"Work and relax in one chair"
+]
+],
+"Occasional Furniture|Home Seating|Raffin Swivel Pouf": [
+[
+"Lightweight",
+"Easy to lift",
+"Easy to move"
+],
+[
+"Carry leash",
+"Easy to pull",
+"Extra seat anywhere"
+]
+],
+"Occasional Furniture|Home Seating|Darto": [
+[
+"Smooth upholstery",
+"Pleasant feel",
+"Comfortable seat"
+],
+[
+"Black acacia wood legs",
+"Strong support",
+"Modern minimalist look"
+]
+],
+"Occasional Furniture|Home Seating|Squarelinq": [
+[
+"Generous ergonomic seat",
+"Roomy seating",
+"Comfortable"
+],
+[
+"Tufted back",
+"Decorative detail",
+"Warm statement chair"
+]
+],
+"Occasional Furniture|Home Seating|Norso": [
+[
+"Green fabric",
+"Fresh colour",
+"Inviting look"
+],
+[
+"Rounded arms & back",
+"Soft shape",
+"Comfortable seat"
+]
+],
+"Occasional Furniture|Home Seating|Belbo": [
+[
+"Wide arms",
+"Room to rest arms",
+"Relaxed seating"
+],
+[
+"Tapered legs",
+"Stable support",
+"Organic look"
+]
+],
+"Occasional Furniture|Home Seating|Poddy": [
+[
+"Single piece",
+"Ready to use",
+"No assembly needed"
+],
+[
+"Pine & ply frame",
+"Strong structure",
+"Sturdy kids' chair"
+]
+],
+"Occasional Furniture|Home Seating|Colly": [
+[
+"Dual-tone upholstery",
+"Stylish look",
+"Statement chair"
+],
+[
+"Wooden base",
+"Stable support",
+"Cosy lounge seating"
+]
+],
+"Occasional Furniture|Home Seating|Arkoz": [
+[
+"Metal + wood understructure",
+"Strong base",
+"Durable chair"
+],
+[
+"Acacia armrests",
+"Warm wood touch",
+"Elegant seat"
+]
+],
+"Occasional Furniture|Home Seating|Parkcity": [
+[
+"Wide relaxed seat",
+"Roomy seating",
+"Comfortable"
+],
+[
+"Built-in wooden shelf",
+"Space for books or laptop",
+"Easy unwinding"
+]
+],
+"Occasional Furniture|Home Seating|Moon": [
+[
+"Metal sled base",
+"Stable base",
+"Sturdy chair"
+],
+[
+"Lumbar support",
+"Back supported",
+"Cosy reading corner"
+]
+],
+"Occasional Furniture|Home Seating|Aircon": [
+[
+"Dual-finish breezy back",
+"Air flows through",
+"Stays cool"
+],
+[
+"Thick sofa-like seat",
+"Soft seating",
+"Long WFH hours"
+]
+],
+"Occasional Furniture|Home Seating|Poise V2 Work Chair": [
+[
+"Adjustable arms",
+"Set arm height",
+"Shoulders relaxed"
+],
+[
+"Net back",
+"Breathable",
+"Correct posture for long hours"
+]
+],
+"Occasional Furniture|Home Seating|Virtue Work Chair": [
+[
+"Wheels",
+"Moves easily",
+"Easy to shift"
+],
+[
+"Neutral look",
+"Suits any desk",
+"Comfortable WFH sitting"
+]
+],
+"Occasional Furniture|Home Seating|Tufty Chair": [
+[
+"Chrome base",
+"Strong, shiny base",
+"Premium look"
+],
+[
+"Cushioned seat & back",
+"Soft seating",
+"Executive office feel"
+]
+],
+"Occasional Furniture|Gaming Chair|Tecno": [
+[
+"Gas lift & castors",
+"Adjust height, move easily",
+"Fits your desk"
+],
+[
+"Bucket seat",
+"Body is held",
+"Full-body support"
+]
+],
+"Occasional Furniture|Gaming Chair|Camo": [
+[
+"3D armrests",
+"Adjust in many directions",
+"Arms supported"
+],
+[
+"CTS multi-lock mechanism",
+"Lock the recline",
+"Gaming, study or WFH comfort"
+]
+],
+"Occasional Furniture|Gaming Chair|Venox": [
+[
+"3D armrests",
+"Adjust arms",
+"Arms supported"
+],
+[
+"Seat depth adjust",
+"Fits your legs",
+"Long session comfort"
+]
+],
+"Occasional Furniture|Computer Workstation|Caliber 202": [
+[
+"Castors",
+"Rolls easily",
+"Easy to move"
+],
+[
+"Bottom storage",
+"Files stored",
+"Organised stationery"
+]
+],
+"Occasional Furniture|Computer Workstation|Caliber 203": [
+[
+"Footrest",
+"Feet supported",
+"Comfortable sitting"
+],
+[
+"Wooden top with metal base",
+"Strong desk",
+"Comfortable long study hours"
+]
+],
+"Occasional Furniture|Computer Workstation|Companion C2 Advance": [
+[
+"Cable grommet",
+"Wires pass neatly",
+"Neat desk"
+],
+[
+"Drawer + shelf",
+"Storage",
+"Organised documents"
+]
+],
+"Occasional Furniture|Computer Workstation|Companion C9 Advance": [
+[
+"Open shelves",
+"Space for files",
+"Organised desk"
+],
+[
+"Keyboard/writing shelf on slides",
+"Slides out when needed",
+"Good for reading and writing"
+]
+],
+"Occasional Furniture|Computer Workstation|Companion C10 Advance": [
+[
+"Lockable castors",
+"Stays in place",
+"Stable when working"
+],
+[
+"Keyboard + mouse tray",
+"Saves top space",
+"Space saver for small rooms"
+]
+],
+"Occasional Furniture|Computer Workstation|Companion C11 Advance": [
+[
+"CPU on bottom shelf",
+"Off the floor",
+"Neat setup"
+],
+[
+"2 drawers + 2 shelves",
+"Lots of storage",
+"Organised desk"
+]
+],
+"Occasional Furniture|Computer Workstation|Companion C13": [
+[
+"Wenge finish",
+"Rich wood tone",
+"Blends with any style"
+],
+[
+"Full side cabinet",
+"Lots of storage",
+"Maximum storage"
+]
+],
+"Occasional Furniture|Computer Workstation|Buddy": [
+[
+"Lightweight",
+"Easy to move",
+"Flexible placement"
+],
+[
+"Open leg space",
+"Comfortable sitting",
+"Fits any corner"
+]
+],
+"Occasional Furniture|Computer Workstation|Akira": [
+[
+"Whiteboard + magnetic board",
+"Notes and plans at hand",
+"Organised work"
+],
+[
+"Cable provision",
+"Wires stay tidy",
+"Neat WFH setup"
+]
+],
+"Occasional Furniture|Computer Workstation|Bay": [
+[
+"Overhead sliding storage",
+"Storage above",
+"Saves floor space"
+],
+[
+"Swivel laptop arm",
+"Laptop moves to you",
+"Work from the bedside"
+]
+]
+}
+}

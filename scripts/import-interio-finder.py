@@ -16,6 +16,11 @@ This script copies all of it into the app:
   • catalog/catalog.json            ← catalogue entries (no images) + VPMAP
   • catalog/img/NNN.jpg             ← one JPEG per catalogue entry (lazy-loaded)
 
+The FAB ANALYSIS quiz also reads catalog/fab.json (sets 2 and 3 of each product's
+Feature → Advantage → Benefit, keyed "room|sub|name"). This script does not touch
+it; if a re-import renames a product, update its key in fab.json, or that product
+falls back to one F-A-B set in the quiz.
+
 Usage:  python3 scripts/import-interio-finder.py path/to/InterioFinder.html
 Run from the repository root.
 """
