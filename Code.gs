@@ -31,7 +31,7 @@ var OPS_SHEET_ID    = '12RtOVqlOicoGlF2oLRBv3wB9eeludiz08AFKbhPcNqs';
 // CRM spreadsheet ("B2C FRANCHISE APP ORDER DETAILS 26-27") — one row per ordered item
 var CRM_SHEET_ID    = '1wFpK-WokcZB6k1vzG7B6JO5TdGHrUwdgvVm_-UQse54';
 var CRM_TAB_NAME    = 'B2C FRANCHISE APP ORDER DETAILS 26-27';
-var SCRIPT_VERSION  = 'v100';   // bump this whenever you redeploy
+var SCRIPT_VERSION  = 'v101';   // bump this whenever you redeploy
 // MIS_Daily tab (in the OPS sheet) — Godrej MIS committed-stock feed, imported by
 // the CRM dashboard (godrej-crm-streamlit) from the daily Godrej MIS e-mail.
 // Keyed by SO_NO (= the order's WON / Godrej SO number).
@@ -5123,18 +5123,16 @@ function handleDeleteLead(body) {
       if (sv === slNo) { target = i; break; }
     }
     if (target < 0) return { ok: false, error: 'Lead #' + slNo + ' not found for ' + person };
-    // 30-day rule: a salesperson may delete a lead only on the day it was added
-    // (to fix a mistake) — otherwise deleting it would dodge the Lost-lead
-    // deduction. A lead that already went Lost before 1 Dec 2026 (and was never
-    // reset) costs nothing and may still be deleted. An admin may delete any lead.
+    // 30-day rule: a lead added from 1 Dec 2026 (it costs points when Lost) can be
+    // deleted by its salesperson only on the day it was added (to fix a mistake) —
+    // otherwise deleting it would dodge the Lost-lead deduction. Older leads cost
+    // nothing and may still be deleted. An admin may delete any lead.
     if (_lookupRole(by) !== 'admin') {
       var dtz = Session.getScriptTimeZone() || 'Asia/Kolkata';
       var dv = vals[target][C.date];
       var ld = (dv instanceof Date && !isNaN(dv.getTime())) ? _fmtDate(dv, dtz, 'yyyy-MM-dd') : String(dv || '').trim().slice(0, 10);
       var todayD = _fmtDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');
-      var hasReset = C.resets >= 0 && String(vals[target][C.resets] || '').trim() !== '';
-      var lostBeforeRule = _isoAddDays(ld, LEAD_CONVERT_DAYS + 1) < LEAD_RULE_FROM && !hasReset;
-      if (/^\d{4}-\d{2}-\d{2}$/.test(ld) && ld < todayD && !lostBeforeRule)
+      if (/^\d{4}-\d{2}-\d{2}$/.test(ld) && ld >= LEAD_RULE_FROM && ld < todayD)
         return { ok: false, error: 'Leads under the 30-day rule can only be deleted on the day they were added. Ask the admin.' };
     }
     var customer = (C.customer >= 0 && C.customer < vals[target].length) ? String(vals[target][C.customer] || '').trim() : '';
@@ -7428,14 +7426,14 @@ function _timeCellStr(v, disp) {
 
 // ─── LEAD 30-DAY RULE: reset a Lost lead ──────────────────────────────────────
 // Every lead must convert within 30 days of being added (or of its last reset).
-// If it doesn't, the app marks it LOST and, when it goes Lost on/after 1 Dec 2026
-// (LEAD_RULE_FROM) — whenever it was added — deducts league points from that
-// salesperson on that day. A Lost lead can be reset within 7 days of going Lost —
+// If it doesn't, the app marks it LOST and, for leads added from 1 Dec 2026
+// (LEAD_RULE_FROM), deducts league points from that salesperson on the day it
+// goes Lost (leads added earlier carry no deduction). A Lost lead can be reset within 7 days of going Lost —
 // that restarts its 30-day clock; after 7 days it is removed from the register
 // view (the row stays in the sheet as a record of the deduction). The lifecycle
 // itself is computed in the app (it needs the order book to see conversions);
 // the backend only records reset dates in the RESETS column.
-var LEAD_RULE_FROM        = '2026-12-01';   // a lead going Lost on/after this date costs points
+var LEAD_RULE_FROM        = '2026-12-01';   // only leads added on/after this date cost points when Lost
 var LEAD_LOST_MARK_FROM   = '2026-12-18';   // rule went live: earliest start of a 7-day reset window
 var LEAD_CONVERT_DAYS     = 30;
 var LEAD_RESET_GRACE_DAYS = 7;
