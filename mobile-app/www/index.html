@@ -8321,6 +8321,7 @@ function _quizLeft(sec) {
   return _quizClock(sec);
 }
 function _quizState(q, now) {
+  if (q.status === 'deleted') return 'deleted';
   if (q.status !== 'published') return 'draft';
   if (now < q.startMs) return 'upcoming';
   if (now > q.endMs) return 'ended';
@@ -8338,6 +8339,65 @@ function _quizRank(rows) {
   const sorted = rows.slice().sort((a,b)=> (b.score-a.score) || ((a.timeSec||1e9)-(b.timeSec||1e9)) || String(a.name).localeCompare(String(b.name)));
   let rank = 0, prev = null;
   return sorted.map((r,i)=>{ const k = r.score+'|'+(r.timeSec||0); if (k !== prev) { rank = i+1; prev = k; } return { ...r, rank }; });
+}
+
+// ── Share my quiz result on WhatsApp as a one-page PDF ───────────────────────
+// Name, quiz, attempt number (it goes up every time a practice quiz is retaken)
+// and the score in a big circle. Sent through the same share path as the other
+// report PDFs (native share sheet in the app; Web Share / WhatsApp in a browser).
+function buildQuizResultPDF(r) {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit:'mm', format:'a5' });
+  const W = 148, cx = W / 2;
+  const total = Number(r.total) || 0, score = r.status === 'TIME UP' ? 0 : (Number(r.score) || 0);
+  const pct = total ? Math.round(score * 100 / total) : 0;
+  const tone = pct >= 80 ? [21,128,61] : pct >= 50 ? [166,97,11] : [155,41,23];
+  // Header band
+  doc.setFillColor(76,29,149); doc.rect(0, 0, W, 34, 'F');
+  doc.setFillColor(29,78,216); doc.rect(0, 34, W, 2.2, 'F');
+  doc.setTextColor(255,255,255);
+  doc.setFont('helvetica','bold'); doc.setFontSize(17); doc.text('4S INTERIORS', cx, 15, { align:'center' });
+  doc.setFont('helvetica','normal'); doc.setFontSize(10); doc.text('QUIZ RESULT', cx, 23, { align:'center', charSpace:1.2 });
+  doc.setFontSize(8); doc.text('Patia, Bhubaneswar', cx, 29.5, { align:'center' });
+  // Name + quiz
+  doc.setTextColor(107,118,114); doc.setFontSize(9); doc.text('NAME', cx, 49, { align:'center', charSpace:1 });
+  doc.setTextColor(10,15,13); doc.setFont('helvetica','bold'); doc.setFontSize(21);
+  doc.text(String(r.name || '—').toUpperCase(), cx, 59, { align:'center', maxWidth: W - 20 });
+  doc.setTextColor(107,118,114); doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.text('QUIZ', cx, 71, { align:'center', charSpace:1 });
+  doc.setTextColor(31,38,36); doc.setFont('helvetica','bold'); doc.setFontSize(13);
+  const tl = doc.splitTextToSize(String(r.title || 'Quiz'), W - 24).slice(0, 2);
+  tl.forEach((l, i) => doc.text(l, cx, 79 + i * 6, { align:'center' }));
+  // Score circle
+  const cy = 122;
+  doc.setFillColor(237,233,254); doc.circle(cx, cy, 29, 'F');
+  doc.setDrawColor(tone[0], tone[1], tone[2]); doc.setLineWidth(3.2); doc.circle(cx, cy, 31, 'S');
+  doc.setTextColor(tone[0], tone[1], tone[2]); doc.setFont('helvetica','bold'); doc.setFontSize(32);
+  doc.text(score + '/' + total, cx, cy + 3, { align:'center' });
+  doc.setFontSize(12); doc.text(r.status === 'TIME UP' ? 'TIME UP' : pct + '%', cx, cy + 13, { align:'center' });
+  // Attempt number
+  const at = 'ATTEMPT NO. ' + (Number(r.attempt) || 1);
+  doc.setFillColor(76,29,149); doc.roundedRect(cx - 24, 162, 48, 11, 5.5, 5.5, 'F');
+  doc.setTextColor(255,255,255); doc.setFontSize(11); doc.text(at, cx, 169.3, { align:'center' });
+  // Date / time
+  doc.setTextColor(107,118,114); doc.setFont('helvetica','normal'); doc.setFontSize(9);
+  const when = new Date().toLocaleString('en-IN', { timeZone: IST_TZ, day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit', hour12:true });
+  doc.text(when + (r.timeSec ? '   |   Time taken ' + _quizClock(r.timeSec) : ''), cx, 183, { align:'center' });
+  doc.setDrawColor(217,213,204); doc.setLineWidth(0.3); doc.line(20, 192, W - 20, 192);
+  doc.setFontSize(7.5); doc.text('Shared from the 4S Orders app', cx, 198, { align:'center' });
+  return doc;
+}
+async function shareQuizResult(r, showToast) {
+  if (!window.jspdf) { if (showToast) showToast('PDF library not loaded — check the connection','bad'); return; }
+  let doc;
+  try { doc = buildQuizResultPDF(r); } catch (e) { if (showToast) showToast('Could not build the PDF','bad'); return; }
+  const total = Number(r.total) || 0, score = r.status === 'TIME UP' ? 0 : (Number(r.score) || 0);
+  const pct = total ? Math.round(score * 100 / total) : 0;
+  const safe = s => String(s || '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+  const fname = 'Quiz-Result-' + safe(r.name) + '-' + safe(r.title) + '-Attempt-' + (Number(r.attempt) || 1) + '.pdf';
+  const text = `🧠 *${r.title || 'Quiz'}*
+${r.name || ''} scored *${score}/${total}* (${pct}%) · Attempt No. ${Number(r.attempt) || 1}
+— 4S Interiors Quiz`;
+  await sharePdfReport(doc, fname, text, showToast);
 }
 
 function QuizScreen({ctx}) {
@@ -8401,7 +8461,8 @@ function QuizScreen({ctx}) {
   function homeBack() { nav('home'); }
 
   if (view === 'play' && play) return <QuizPlay play={play} onDone={res => { setResult(res); setPlay(null); setView(res ? 'result' : 'home'); load(true); }} showToast={showToast} header={header}/>;
-  if (view === 'result' && result) return <QuizResult result={result} header={header} onBack={() => { setResult(null); setView('home'); }}/>;
+  if (view === 'result' && result) return <QuizResult result={result} header={header} onBack={() => { setResult(null); setView('home'); }}
+      onShare={() => shareQuizResult({ ...result, name: user?.name || '' }, showToast)}/>;
   if (view === 'manage' && isAdmin) return <QuizManage quizzes={quizzes} now={now} header={header} onBack={() => setView('home')}
       onNew={() => { setEdit(null); setView('edit'); }} onEdit={q => { setEdit(q); setView('edit'); }} reload={() => load()} showToast={showToast} busy={busy}/>;
   if (view === 'edit' && isAdmin) return <QuizEditor quiz={edit} header={header} onBack={() => setView('manage')} showToast={showToast}
@@ -8409,7 +8470,7 @@ function QuizScreen({ctx}) {
 
   const live = quizzes.filter(q => _quizState(q, now) === 'live');
   const upcoming = quizzes.filter(q => _quizState(q, now) === 'upcoming').sort((a,b)=>a.startMs-b.startMs);
-  const pastMine = quizzes.filter(q => q.status === 'published' && _quizState(q, now) === 'ended' && q.myAttempt);
+  const pastMine = quizzes.filter(q => q.myAttempt && q.fy === (data.currentFY || _quizFY(now)) && ['ended','deleted'].indexOf(_quizState(q, now)) >= 0);
   return (
     <div className="screen">
       {header('Quiz', '🧠 4S QUIZ', homeBack, <>
@@ -8443,6 +8504,7 @@ function QuizScreen({ctx}) {
                   <div style={{flex:1,fontSize:13,color:T.ink2}}>{a.status==='SUBMITTED'?<>{q.multi?'Last':'Your score'}: <b style={{fontSize:18,color:'#4c1d95'}}>{a.score}/{a.total}</b></>:<b style={{color:T.bad}}>Time up — 0/{a.total}</b>}
                     {q.multi && <div style={{fontSize:11,color:T.ink4,marginTop:2}}>Best {a.best||0}/{a.total} · {a.attempts||1} attempt{(a.attempts||1)===1?'':'s'}</div>}</div>
                   <button onClick={() => viewResult(q)} disabled={busy} style={{height:36,padding:'0 12px',borderRadius:8,border:`1px solid #6d28d9`,background:'#fff',color:'#6d28d9',fontSize:12,fontWeight:800,cursor:'pointer'}}>See answers</button>
+                  <button onClick={() => shareQuizResult({ name:user?.name||'', title:q.title, score:a.score, total:a.total, status:a.status, timeSec:a.timeSec, attempt:a.attempts||1 }, showToast)} title="Share my result on WhatsApp (PDF)" style={{height:36,padding:'0 10px',borderRadius:8,border:'none',background:'#25d366',color:'#fff',fontSize:12,fontWeight:800,cursor:'pointer',display:'inline-flex',alignItems:'center',gap:4}}>{Icon.whatsapp('#fff',14)}Share</button>
                 </div>}
                 {a && !inProg && q.multi && <button onClick={() => startQuiz(q, true)} disabled={busy} style={{marginTop:10,width:'100%',height:44,borderRadius:8,border:'none',background:'linear-gradient(90deg,#6d28d9,#1d4ed8)',color:'#fff',fontSize:14,fontWeight:900,cursor:'pointer'}}>↻ Try again</button>}
               </div>
@@ -8474,14 +8536,18 @@ function QuizScreen({ctx}) {
 }
 
 function QuizLeaderboard({data, user, now}) {
-  const quizzes = (data.quizzes||[]).filter(q => q.status === 'published' && now >= q.startMs).sort((a,b)=>b.startMs-a.startMs);
+  // Marks stay even after a quiz's questions are deleted. Everything is grouped by
+  // financial year (1 Apr – 31 Mar): on 1 April the leaderboard starts again at 0,
+  // and earlier years stay available from the year picker.
+  const allQ = (data.quizzes||[]).filter(q => q.status !== 'draft' && now >= q.startMs).sort((a,b)=>b.startMs-a.startMs);
   const people = data.people || [];
   const results = data.results || [];
-  const fys = Array.from(new Set([data.currentFY || _quizFY(now)].concat(quizzes.map(q=>q.fy)).filter(Boolean))).sort().reverse();
+  const fys = Array.from(new Set([data.currentFY || _quizFY(now)].concat(allQ.map(q=>q.fy)).filter(Boolean))).sort().reverse();
   const [mode, setMode] = useState('fy');
   const [fySel, setFy] = useState(fys[0]);
-  const [qidSel, setQid] = useState(quizzes[0] ? quizzes[0].id : '');
   const fy = fys.indexOf(fySel) >= 0 ? fySel : fys[0];
+  const quizzes = allQ.filter(q => q.fy === fy);
+  const [qidSel, setQid] = useState(quizzes[0] ? quizzes[0].id : '');
   const qid = quizzes.some(q => q.id === qidSel) ? qidSel : (quizzes[0] ? quizzes[0].id : '');
   const me = String(user?.code || user?.username || '').toLowerCase();
   // Everyone who can sign in starts at 0; add anyone else who has a result.
@@ -8519,11 +8585,10 @@ function QuizLeaderboard({data, user, now}) {
       <div style={{display:'flex',gap:4,background:T.paper2,borderRadius:9,padding:3}}>
         {tabBtn('fy','Overall · Financial Year')}{tabBtn('quiz','Quiz-wise')}
       </div>
-      {mode === 'fy'
-        ? <select value={fy} onChange={e=>setFy(e.target.value)} style={sel}>{fys.map(f=><option key={f} value={f}>{f} (Apr–Mar)</option>)}</select>
-        : (quizzes.length
-            ? <select value={qid} onChange={e=>setQid(e.target.value)} style={sel}>{quizzes.map(q=><option key={q.id} value={q.id}>{q.title} · {_quizPretty(q.startMs)}</option>)}</select>
-            : <div style={{fontSize:12,color:T.ink4,marginTop:8}}>No quiz has been held yet.</div>)}
+      <select value={fy} onChange={e=>setFy(e.target.value)} style={sel}>{fys.map(f=><option key={f} value={f}>{f} (1 Apr – 31 Mar){f===(data.currentFY||_quizFY(now))?' · current':''}</option>)}</select>
+      {mode === 'quiz' && (quizzes.length
+            ? <select value={qid} onChange={e=>setQid(e.target.value)} style={sel}>{quizzes.map(q=><option key={q.id} value={q.id}>{q.title} · {_quizPretty(q.startMs)}{q.status==='deleted'?' · deleted':''}</option>)}</select>
+            : <div style={{fontSize:12,color:T.ink4,marginTop:8}}>No quiz held in {fy} yet.</div>)}
       <div style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,marginTop:8,overflow:'hidden'}}>
         <div style={{display:'grid',gridTemplateColumns:'44px 1fr 64px 62px',padding:'8px 10px',background:T.paper2,fontSize:10,fontWeight:800,color:T.ink4,letterSpacing:.6}}>
           <div>RANK</div><div>NAME</div><div style={{textAlign:'right'}}>SCORE</div><div style={{textAlign:'right'}}>{mode==='fy'?'QUIZZES':'TIME'}</div>
@@ -8619,7 +8684,7 @@ function QuizPlay({play, onDone, showToast, header}) {
   );
 }
 
-function QuizResult({result, header, onBack}) {
+function QuizResult({result, header, onBack, onShare}) {
   const pct = result.total ? Math.round(result.score * 100 / result.total) : 0;
   const tone = pct >= 80 ? '#15803d' : pct >= 50 ? '#a6610b' : '#9b2917';
   return (
@@ -8634,9 +8699,13 @@ function QuizResult({result, header, onBack}) {
                 <div style={{fontSize:46,fontWeight:900,color:tone,lineHeight:1.1,marginTop:4}}>{result.score}<span style={{fontSize:22,color:T.ink4}}> / {result.total}</span></div>
                 <div style={{fontSize:15,fontWeight:800,color:tone,marginTop:2}}>{pct}% {pct===100?'🏆 Perfect!':pct>=80?'🎉 Excellent':pct>=50?'👍 Good — revise the misses':'📘 Please revise the scheme'}</div>
                 {result.timeSec ? <div style={{fontSize:12,color:T.ink4,marginTop:6,fontFamily:T.mono}}>Time taken {_quizClock(result.timeSec)}</div> : null}
+                <div style={{fontSize:12,color:T.ink3,marginTop:4,fontWeight:700}}>Attempt No. {result.attempt || 1}</div>
               </>}
         </div>
-        <div style={{padding:'0 16px 6px',fontSize:11,fontWeight:800,color:T.ink4,letterSpacing:1}}>ALL QUESTIONS WITH CORRECT ANSWERS</div>
+        {onShare && <div style={{padding:'0 16px 14px'}}><button onClick={onShare} style={{width:'100%',height:46,borderRadius:8,border:'none',background:'#25d366',color:'#fff',fontSize:15,fontWeight:900,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',gap:8}}>{Icon.whatsapp('#fff',18)}Share my result (PDF)</button></div>}
+        {(result.review||[]).length === 0
+          ? <div style={{margin:'0 16px 12px',padding:'12px',background:'#fff',border:`1px solid ${T.line}`,borderRadius:10,fontSize:12,color:T.ink3,lineHeight:1.5}}>The questions of this quiz were deleted after it ended. Your marks are kept on the leaderboard.</div>
+          : <div style={{padding:'0 16px 6px',fontSize:11,fontWeight:800,color:T.ink4,letterSpacing:1}}>ALL QUESTIONS WITH CORRECT ANSWERS</div>}
         {(result.review||[]).map((r,i) => {
           const right = r.your === r.ans;
           return (
@@ -8663,10 +8732,12 @@ function QuizResult({result, header, onBack}) {
 }
 
 function QuizManage({quizzes, now, header, onBack, onNew, onEdit, reload, showToast, busy}) {
+  // Only a quiz that is over (or a draft) can be deleted. Deleting removes its
+  // questions only; everyone's marks stay on the leaderboard for that year.
   async function del(q) {
-    if (!window.confirm(`Delete "${q.title}"? Its questions and everyone's results for it will be removed from the sheet.`)) return;
+    if (!window.confirm(`Delete the questions of "${q.title}"?\n\nEveryone's marks for this quiz are KEPT on the leaderboard (they reset with the financial year on 31 March). This cannot be undone.`)) return;
     const res = await apiPost({ action:'quizDelete', id:q.id }).catch(()=>null);
-    if (res && res.ok) { showToast('Quiz deleted'); reload(); } else showToast((res && res.error) || 'Could not delete', 'bad');
+    if (res && res.ok) { showToast(res.keptResults ? 'Questions deleted — marks kept' : 'Quiz deleted'); reload(); } else showToast((res && res.error) || 'Could not delete', 'bad');
   }
   async function setStatus(q, status) {
     if (status === 'published' && (!q.startMs || !q.endMs)) { onEdit(q); return; }
@@ -8674,7 +8745,7 @@ function QuizManage({quizzes, now, header, onBack, onNew, onEdit, reload, showTo
       questions:(q.questions||[]).map(x=>({ q:x.q, opts:x.opts, ans:x.ans, exp:x.exp })) } }).catch(()=>null);
     if (res && res.ok) { showToast(status==='published'?'Published — everyone can see it':'Unpublished'); reload(); } else showToast((res && res.error) || 'Could not update', 'bad');
   }
-  const label = { draft:['DRAFT',T.ink4], upcoming:['SCHEDULED',T.blue], live:['LIVE','#dc2626'], ended:['ENDED',T.ink3] };
+  const label = { draft:['DRAFT',T.ink4], upcoming:['SCHEDULED',T.blue], live:['LIVE','#dc2626'], ended:['ENDED',T.ink3], deleted:['QUESTIONS DELETED · MARKS KEPT',T.ink4] };
   return (
     <div className="screen">
       {header('Manage Quizzes', 'ADMIN', onBack, busy ? <Spinner size={14} color="#fff"/> : null)}
@@ -8692,13 +8763,14 @@ function QuizManage({quizzes, now, header, onBack, onNew, onEdit, reload, showTo
               </div>
               <div style={{fontSize:15,fontWeight:800,color:T.ink,marginTop:3}}>{q.title}</div>
               <div style={{fontSize:12,color:T.ink3,marginTop:3}}>{q.qCount} questions · {q.durationMin} min · {_quizPretty(q.startMs)} → {_quizPretty(q.endMs)}{q.multi?' · ↻ unlimited attempts':''}</div>
-              <div style={{display:'flex',gap:6,marginTop:10,flexWrap:'wrap'}}>
+              {st !== 'deleted' && <div style={{display:'flex',gap:6,marginTop:10,flexWrap:'wrap'}}>
                 <button onClick={() => onEdit(q)} style={mBtn()}>✎ Edit</button>
                 {q.status === 'published'
                   ? <button onClick={() => setStatus(q,'draft')} style={mBtn()}>Unpublish</button>
                   : <button onClick={() => setStatus(q,'published')} style={mBtn('#15803d','#fff')}>Publish</button>}
-                <button onClick={() => del(q)} style={mBtn('#fff',T.bad,T.bad)}>Delete</button>
-              </div>
+                {(st === 'ended' || st === 'draft') && <button onClick={() => del(q)} style={mBtn('#fff',T.bad,T.bad)}>Delete</button>}
+              </div>}
+              {(st === 'live' || st === 'upcoming') && <div style={{fontSize:10.5,color:T.ink4,marginTop:6}}>Delete is available once the quiz is over.</div>}
             </div>
           );
         })}
