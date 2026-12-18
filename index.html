@@ -5460,17 +5460,21 @@ function disciplinePts(counts, PTS){
 function _ptsTxt(n){ n=Number(n)||0; return (n>0?'+':'')+n+' point'+(Math.abs(n)===1?'':'s'); }
 // Normalise a phone number to its last 10 digits for lead↔order matching.
 function _normPhone(v){ const d=String(v||'').replace(/\D/g,''); return d.length>10 ? d.slice(-10) : d; }
-// ── Lead 30-day rule (from 1 Dec 2026) ──────────────────────────────────────
-// Every lead added on/after LEAD_RULE_FROM must convert (an order booked for its
-// contact number by the same salesperson, on a later day than it was added)
-// within LEAD_CONVERT_DAYS days of being added — or of its last reset. If it
-// doesn't, it turns LOST the next day and the salesperson loses PTS.leadLost
-// (−5) in the league week it went Lost. A Lost lead can be reset (Leads screen)
-// within LEAD_RESET_GRACE_DAYS days, which restarts its 30-day clock; left Lost
-// longer, it is removed from the register view (the deduction stays). Reset dates
-// live in the RESETS column of the salesperson's leads tab. Mirrors handleResetLead
-// in the backend.
-const LEAD_RULE_FROM = '2026-12-01';
+// ── Lead 30-day rule ─────────────────────────────────────────────────────────
+// Every dated lead must convert (an order booked for its contact number by the
+// same salesperson, on a later day than it was added) within LEAD_CONVERT_DAYS
+// days of being added — or of its last reset. If it doesn't, it turns LOST the
+// next day. Only leads added on/after LEAD_RULE_FROM (1 Dec 2026) cost points:
+// the salesperson loses PTS.leadLost (−5) in the league week it went Lost; older
+// leads are marked Lost with no deduction. A Lost lead can be reset (Leads
+// screen) within LEAD_RESET_GRACE_DAYS days, which restarts its 30-day clock;
+// left Lost longer, it is removed from the register view (any deduction stays).
+// Leads that were already Lost when the rule went live (LEAD_LOST_MARK_FROM) get
+// their 7-day reset window from that date, so they don't vanish at once. Reset
+// dates live in the RESETS column of the salesperson's leads tab. Mirrors
+// handleResetLead in the backend.
+const LEAD_RULE_FROM = '2026-12-01';       // points are deducted only for leads added from here
+const LEAD_LOST_MARK_FROM = '2026-12-18';  // the rule went live: earliest start of any 7-day reset window
 const LEAD_CONVERT_DAYS = 30;
 const LEAD_RESET_GRACE_DAYS = 7;
 function _isoDaysBetween(a, b){ // b − a, in whole days
@@ -5493,45 +5497,49 @@ function _leadOrderDates(orders, personKey){
   return m;
 }
 // The state of one lead under the 30-day rule:
-//   { tracked, status:'converted'|'open'|'lost'|'removed', convISO,
-//     deadline, daysLeft (open), lostOn, resetBy, daysToReset (lost), lost:[lostOn…] }
-// `lost` lists every date the lead went Lost (one −5 each; a reset lead can go
-// Lost again). Leads added before LEAD_RULE_FROM are not tracked (never Lost).
+//   { tracked, penalised, status:'converted'|'open'|'lost'|'removed', convISO,
+//     deadline, daysLeft (open), lostOn, resetBy, daysToReset (lost),
+//     lostCount, lost:[lostOn…] }
+// `lostCount` is how many times the lead went Lost (a reset lead can go Lost
+// again). `lost` lists the dates that cost points (one −5 each) — empty for a
+// lead added before LEAD_RULE_FROM. A lead with no date is not tracked.
 function leadLifecycle(l, phoneDates, today){
   today = today || _todayISO();
   const d = String((l&&l.date)||'').slice(0,10);
   const ph = _normPhone(l&&l.contact);
   const dates = (ph && ph.length>=10 && phoneDates && phoneDates.get(ph)) || [];
-  if(!(/^\d{4}-\d{2}-\d{2}$/.test(d) && d>=LEAD_RULE_FROM)){
-    const conv = !dates.length ? null : (!d ? dates[dates.length-1] : (dates.find(x=>x>d)||null));
-    return { tracked:false, status:conv?'converted':'open', convISO:conv, lost:[] };
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(d)){
+    const conv = dates.length ? dates[dates.length-1] : null;
+    return { tracked:false, penalised:false, status:conv?'converted':'open', convISO:conv, lost:[], lostCount:0 };
   }
+  const penalised = d>=LEAD_RULE_FROM;
   const resets = String((l&&l.resets)||'').split(/[,;\s]+/).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x) && x>d).sort();
   const firstIn = (a,b) => dates.find(x=>x>d && x>=a && x<=b) || null;
   const lost = [];
-  let S = d, ri = 0;
+  let lostCount = 0, S = d, ri = 0;
+  const R = o => ({ tracked:true, penalised, lost, lostCount, ...o });
   for(let guard=0; guard<500; guard++){
     const deadline = _isoAddDays(S, LEAD_CONVERT_DAYS);
     const next = ri<resets.length ? resets[ri] : null;
     if(next && next<=deadline){            // reset while still active (admin) — clock restarts
-      const c = firstIn(S, _isoAddDays(next,-1)); if(c) return { tracked:true, status:'converted', convISO:c, lost };
+      const c = firstIn(S, _isoAddDays(next,-1)); if(c) return R({ status:'converted', convISO:c });
       S = next; ri++; continue;
     }
     const c = firstIn(S, deadline);
-    if(c) return { tracked:true, status:'converted', convISO:c, lost };
-    if(today<=deadline) return { tracked:true, status:'open', deadline, daysLeft:_isoDaysBetween(today, deadline), cycleStart:S, lost };
+    if(c) return R({ status:'converted', convISO:c });
+    if(today<=deadline) return R({ status:'open', deadline, daysLeft:_isoDaysBetween(today, deadline), cycleStart:S });
     const lostOn = _isoAddDays(deadline, 1);
-    lost.push(lostOn);
-    const resetBy = _isoAddDays(lostOn, LEAD_RESET_GRACE_DAYS);
+    lostCount++; if(penalised) lost.push(lostOn);
+    const resetBy = _isoAddDays(lostOn>LEAD_LOST_MARK_FROM ? lostOn : LEAD_LOST_MARK_FROM, LEAD_RESET_GRACE_DAYS);
     // Booked while Lost (before removal / the next reset): converted, but the −5 stays.
     const gapEnd = next && _isoAddDays(next,-1)<resetBy ? _isoAddDays(next,-1) : resetBy;
     const cg = firstIn(lostOn, gapEnd);
-    if(cg) return { tracked:true, status:'converted', convISO:cg, lost };
+    if(cg) return R({ status:'converted', convISO:cg });
     if(next){ S = next; ri++; continue; }
-    if(today>resetBy) return { tracked:true, status:'removed', lostOn, resetBy, lost };
-    return { tracked:true, status:'lost', lostOn, resetBy, daysToReset:_isoDaysBetween(today, resetBy), lost };
+    if(today>resetBy) return R({ status:'removed', lostOn, resetBy });
+    return R({ status:'lost', lostOn, resetBy, daysToReset:_isoDaysBetween(today, resetBy) });
   }
-  return { tracked:true, status:'open', lost };
+  return R({ status:'open' });
 }
 // Build { salesperson-match-key → Map(last-10-digit contact → [{after, until}]) }
 // from the leads register, so an order can be recognised as a converted lead for
@@ -7378,7 +7386,7 @@ function LeagueScreen({ctx}) {
                 ['Negative points',_ptsTxt(PTS.followupMissed)+' missed follow-ups, '+_ptsTxt(PTS.timingPenalty)+' timings, '+_ptsTxt(PTS.dressCode)+' dress code / presentation'],
                 ['Happy calling',_ptsTxt(PTS.happyCalling)+' per order with a Happy Code (auto)'],
                 ['Lead converted',_ptsTxt(PTS.leadBooked)+' when a lead you added books an order on a LATER day (auto, matched by phone), plus '+_ptsTxt(PTS.leadCompleted)+' more once that order is marked Complete (Installation Done) — credited in the week it is completed. Lead added and sold on the same day → no points'],
-                ['Lead not converted in 30 days (auto)','from 1 Dec 2026, every lead must be converted within 30 days of being added. If not, it turns LOST and '+_ptsTxt(-Math.abs(PTS.leadLost))+' is deducted from that salesperson in the week it went Lost. The salesperson can reset a Lost lead from the Leads screen — its 30-day clock starts again (and it can be Lost again). A lead left Lost for more than 7 days is removed'],
+                ['Lead not converted in 30 days (auto)','every lead must be converted within 30 days of being added. If not, it turns LOST; for leads added from 1 Dec 2026, '+_ptsTxt(-Math.abs(PTS.leadLost))+' is deducted from that salesperson in the week it went Lost (older leads are marked Lost with no deduction). The salesperson can reset a Lost lead from the Leads screen — its 30-day clock starts again (and it can be Lost again). A lead left Lost for more than 7 days is removed'],
                 ['Weekly bill sales target (auto)','weeks 1–4: your weekly target = your monthly bill-sales target ÷ 4; achieve it within that week (only bill sales generated in that week, orders Complete / Installation Done — every week starts again from 0) → '+_ptsTxt(Math.abs(PTS.targetWeek))+'. Week 5 (29th → month end) only: '+_ptsTxt(Math.abs(PTS.targetWeek))+' if your total bill sales for the entire month reach 100% of your monthly target, else no points (a 28-day month has no week 5). Not achieved → 0 — no minus marking. Settled on the last day of each week. No monthly target set → no points'],
                 ['Team bill sales target','team weekly target = the sum of its players\' monthly targets ÷ 4, measured only on the bill sales generated in the live week (invoice dated in that week, order Complete) — previous weeks\' bills are never added. Week 5 (29th → month end) uses the same target pro-rated to its days'],
                 ['Target ± points (manual)','the admin can also add or deduct extra points'],
@@ -9184,6 +9192,7 @@ function LeadsScreen({ctx}){
   const lostRows = rows.filter(l=>lifeOf(l).status==='lost');
   const dueRows  = rows.filter(l=>{ const lc=lifeOf(l); return lc.tracked && lc.status==='open'; });
   const lostPenalty = allRows.reduce((s,l)=>s+lifeOf(l).lost.length,0);
+  const lostPenRows = lostRows.filter(l=>lifeOf(l).penalised);
   const lostPts = -Math.abs(Number(leaguePts(ctx.league).leadLost)||0);   // admin-adjustable (default −5)
   // The order ISO date that converted this lead, or null if it hasn't converted.
   const convOrderISO = l => lifeOf(l).convISO || null;
@@ -9291,11 +9300,11 @@ function LeadsScreen({ctx}){
           <div style={{margin:'10px 16px 2px',display:'flex',flexDirection:'column',gap:6}}>
             {lostRows.length>0 && (()=>{ const soon=Math.min(...lostRows.map(l=>lifeOf(l).daysToReset)); return (
               <div style={{padding:'10px 12px',background:'#fdecec',border:'1px solid #f0b4b4',borderRadius:8,fontSize:12,color:'#9b1c1c',lineHeight:1.45}}>
-                <b>⚠ {lostRows.length} lead{lostRows.length===1?' is':'s are'} LOST</b> — not converted within {LEAD_CONVERT_DAYS} days ({_ptsTxt(lostPts)} each in the 4S Premier League). Reset {lostRows.length===1?'it':'them'} within {LEAD_RESET_GRACE_DAYS} days or {lostRows.length===1?'it':'they'} will be removed — {soon<=0?'the first one is removed after TODAY':'the first one is removed in '+soon+' day'+(soon===1?'':'s')}.
+                <b>⚠ {lostRows.length} lead{lostRows.length===1?' is':'s are'} LOST</b> — not converted within {LEAD_CONVERT_DAYS} days{lostPenRows.length>0?<> ({lostPenRows.length===lostRows.length?'':lostPenRows.length+' of them added from 1 Dec: '}{_ptsTxt(lostPts)} each in the 4S Premier League)</>:''}. Reset {lostRows.length===1?'it':'them'} within {LEAD_RESET_GRACE_DAYS} days or {lostRows.length===1?'it':'they'} will be removed — {soon<=0?'the first one is removed after TODAY':'the first one is removed in '+soon+' day'+(soon===1?'':'s')}.
               </div>); })()}
             {dueRows.length>0 && (()=>{ const soon=Math.min(...dueRows.map(l=>lifeOf(l).daysLeft)); const urgent=dueRows.filter(l=>lifeOf(l).daysLeft<=7).length; return (
               <div style={{padding:'10px 12px',background:urgent?'#fff4e5':T.greenSoft,border:`1px solid ${urgent?'#f0c68a':(T.greenLine||T.line)}`,borderRadius:8,fontSize:12,color:urgent?'#8a4b00':T.ink2,lineHeight:1.45}}>
-                <b>⏳ {dueRows.length} lead{dueRows.length===1?'':'s'} to convert</b> — each must be converted within {LEAD_CONVERT_DAYS} days of adding, or it turns Lost ({_ptsTxt(lostPts)}). {soon<=0?'One is due TODAY':'Next due in '+soon+' day'+(soon===1?'':'s')}{urgent?' · '+urgent+' due within 7 days':''}.
+                <b>⏳ {dueRows.length} lead{dueRows.length===1?'':'s'} to convert</b> — each must be converted within {LEAD_CONVERT_DAYS} days of adding, or it turns Lost{dueRows.some(l=>lifeOf(l).penalised)?<> ({_ptsTxt(lostPts)} for leads added from 1 Dec)</>:''}. {soon<=0?'One is due TODAY':'Next due in '+soon+' day'+(soon===1?'':'s')}{urgent?' · '+urgent+' due within 7 days':''}.
               </div>); })()}
             {removedRows.length>0 && (
               <div style={{padding:'8px 12px',background:'#fff',border:`1px dashed ${T.line}`,borderRadius:8,fontSize:11,color:T.ink4,lineHeight:1.4}}>
@@ -9335,7 +9344,7 @@ function LeadsScreen({ctx}){
                 const dueTone = isDue ? (lc.daysLeft<=3?T.bad:(lc.daysLeft<=10?(T.warn||'#b45309'):T.green)) : null;
                 const edge = conv?T.green:(isLost?T.bad:(isDue&&lc.daysLeft<=3?T.bad:null));
                 // Under the 30-day rule a salesperson may delete a lead only on the day it was added.
-                const canDel = isAdmin || !lc.tracked || String(l.date||'').slice(0,10)>=today;
+                const canDel = isAdmin || !lc.penalised || String(l.date||'').slice(0,10)>=today;
                 return (
                 <div key={i} style={{background:isLost?'#fff8f8':'#fff',border:`1px solid ${edge||T.line}`,borderRadius:10,padding:'11px 13px',position:'relative',overflow:'hidden'}}>
                   {edge && <div style={{position:'absolute',left:0,top:0,bottom:0,width:3,background:edge}}/>}
@@ -9345,8 +9354,8 @@ function LeadsScreen({ctx}){
                         <span style={{fontFamily:T.mono,fontSize:10,color:T.ink4,fontWeight:700}}>#{l.slNo||(i+1)}</span>
                         <span style={{fontSize:14,fontWeight:800,color:T.ink}}>{l.customer||'—'}</span>
                         {conv && <span style={{fontSize:9,fontWeight:900,letterSpacing:.4,color:'#fff',background:T.green,padding:'2px 7px',borderRadius:99,textTransform:'uppercase'}}>Converted · +1 · +5 on install</span>}
-                        {isLost && <span style={{fontSize:9,fontWeight:900,letterSpacing:.4,color:'#fff',background:T.bad,padding:'2px 7px',borderRadius:99,textTransform:'uppercase'}}>Lost · {_ptsTxt(lostPts)}</span>}
-                        {lc.lost.length>0 && !isLost && <span title="Times this lead went Lost (one deduction each)" style={{fontSize:9,fontWeight:800,color:T.bad,border:`1px solid ${T.bad}`,padding:'1px 6px',borderRadius:99}}>Lost ×{lc.lost.length}</span>}
+                        {isLost && <span style={{fontSize:9,fontWeight:900,letterSpacing:.4,color:'#fff',background:T.bad,padding:'2px 7px',borderRadius:99,textTransform:'uppercase'}}>Lost{lc.penalised?' · '+_ptsTxt(lostPts):''}</span>}
+                        {lc.lostCount>0 && !isLost && (lc.penalised || lc.status!=='converted') && <span title={lc.penalised?'Times this lead went Lost (one deduction each)':'Times this lead went Lost'} style={{fontSize:9,fontWeight:800,color:T.bad,border:`1px solid ${T.bad}`,padding:'1px 6px',borderRadius:99}}>Lost ×{lc.lostCount}</span>}
                       </div>
                       {isDue && <div style={{marginTop:5,fontSize:11.5,fontWeight:800,color:dueTone}}>⏳ {lc.daysLeft<=0?'Convert TODAY — last day, or this lead is Lost':'Convert within '+lc.daysLeft+' day'+(lc.daysLeft===1?'':'s')+' (by '+lc.deadline+') or this lead is Lost'}</div>}
                       {isLost && <div style={{marginTop:5,fontSize:11.5,fontWeight:800,color:T.bad}}>⚠ Not converted in {LEAD_CONVERT_DAYS} days — Lost on {lc.lostOn}. {lc.daysToReset<=0?'Reset it TODAY or it will be removed':'Reset within '+lc.daysToReset+' day'+(lc.daysToReset===1?'':'s')+' (by '+lc.resetBy+') or it will be removed'}.</div>}
@@ -9358,7 +9367,7 @@ function LeadsScreen({ctx}){
                       <div style={{display:'flex',alignItems:'center',justifyContent:'flex-end',gap:10,marginTop:6}}>
                         {!readOnly && (isAdmin||isOwn) && conv && <button onClick={e=>{e.stopPropagation();setAddPrefill({customer:l.customer||'',contact:l.contact||''});setShowAdd(true);}} title="Log new items this customer now wants — starts a fresh lead; the converted one keeps its points" style={{fontSize:11,fontWeight:800,color:T.green,background:'none',border:'none',padding:0,cursor:'pointer'}}>＋ New items</button>}
                         {!readOnly && (isAdmin||isOwn) && <button onClick={e=>{e.stopPropagation();setEditLead({...l,_person:sel,_converted:conv});}} style={{fontSize:11,fontWeight:700,color:T.ink3,background:'none',border:'none',padding:0,cursor:'pointer'}}>Edit ✎</button>}
-                        {!readOnly && (isAdmin||isOwn) && isLost && <button onClick={async e=>{e.stopPropagation(); if(!window.confirm('Reset lead #'+(l.slNo||(i+1))+(l.customer?' · '+l.customer:'')+'?\n\nIts '+LEAD_CONVERT_DAYS+'-day conversion clock starts again from today. The '+Math.abs(lostPts)+' points already deducted stay deducted.')) return; await doResetLead({salesPerson:sel,slNo:l.slNo});}} style={{fontSize:11,fontWeight:800,color:'#fff',background:T.bad,border:'none',borderRadius:6,padding:'4px 9px',cursor:'pointer'}}>↻ Reset</button>}
+                        {!readOnly && (isAdmin||isOwn) && isLost && <button onClick={async e=>{e.stopPropagation(); if(!window.confirm('Reset lead #'+(l.slNo||(i+1))+(l.customer?' · '+l.customer:'')+'?\n\nIts '+LEAD_CONVERT_DAYS+'-day conversion clock starts again from today.'+(lc.penalised?' The '+Math.abs(lostPts)+' points already deducted stay deducted.':''))) return; await doResetLead({salesPerson:sel,slNo:l.slNo});}} style={{fontSize:11,fontWeight:800,color:'#fff',background:T.bad,border:'none',borderRadius:6,padding:'4px 9px',cursor:'pointer'}}>↻ Reset</button>}
                         {!readOnly && (isAdmin||isOwn) && canDel && <button onClick={async e=>{e.stopPropagation(); if(!window.confirm('Delete lead #'+(l.slNo||(i+1))+(l.customer?' · '+l.customer:'')+' for '+sel+'? This cannot be undone.')) return; await doDeleteLead({salesPerson:sel,slNo:l.slNo});}} style={{fontSize:11,fontWeight:700,color:T.bad,background:'none',border:'none',padding:0,cursor:'pointer'}}>Delete ✕</button>}
                         {l.contact && <a href={'https://wa.me/91'+_normPhone(l.contact)} target="_blank" rel="noopener" onClick={e=>e.stopPropagation()} style={{fontSize:11,fontWeight:700,color:T.green,textDecoration:'none'}}>WhatsApp ↗</a>}
                       </div>
