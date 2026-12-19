@@ -31,7 +31,7 @@ var OPS_SHEET_ID    = '12RtOVqlOicoGlF2oLRBv3wB9eeludiz08AFKbhPcNqs';
 // CRM spreadsheet ("B2C FRANCHISE APP ORDER DETAILS 26-27") — one row per ordered item
 var CRM_SHEET_ID    = '1wFpK-WokcZB6k1vzG7B6JO5TdGHrUwdgvVm_-UQse54';
 var CRM_TAB_NAME    = 'B2C FRANCHISE APP ORDER DETAILS 26-27';
-var SCRIPT_VERSION  = 'v101';   // bump this whenever you redeploy
+var SCRIPT_VERSION  = 'v102';   // bump this whenever you redeploy
 // MIS_Daily tab (in the OPS sheet) — Godrej MIS committed-stock feed, imported by
 // the CRM dashboard (godrej-crm-streamlit) from the daily Godrej MIS e-mail.
 // Keyed by SO_NO (= the order's WON / Godrej SO number).
@@ -6208,7 +6208,7 @@ function handleSaveOfferConfig(body) {
 
 // ─── Sweetener scheme import from Gmail ───────────────────────────────────────
 // Godrej mails the sweetener product list as an attachment on the
-// "Best Fest_Spotlight_Sweetener Product List and Offer" email. This pulls the
+// "Best Fest_Spotlight_Sweetener Product List …" email. This pulls the
 // newest such email's spreadsheet attachment(s) (xlsx / xls / csv), finds the
 // item-code + discount columns and rewrites the OPS "sweetener_scheme" tab
 // (ITEM CODE | ITEM DESCRIPTION | DSICOUNT | SOURCE) — which is what the app's
@@ -6218,11 +6218,13 @@ function handleSaveOfferConfig(body) {
 // Run importSweetenerFromEmail() once from the Apps Script editor to grant the
 // Gmail permission and do the first import; after that, managers can re-run it
 // from the app (Offer Zone → "Fetch latest sweetener list from email").
-// The subject usually carries a prefix, e.g. "Updated Q3'26 Grand Festive Offer |
-// Best Fest_Spotlight_Sweetener Product List and Offer", so match the phrase
-// anywhere in the subject (exact-phrase subject search, verified in Gmail), then
-// re-check it in code. The newest matching email wins.
-var SWEETENER_EMAIL_SUBJECT = 'Best Fest_Spotlight_Sweetener Product List and Offer';
+// The subject changes from mail to mail, e.g.
+//   "Updated Q3'26 Grand Festive Offer | Best Fest_Spotlight_Sweetener Product List and Offer"
+//   "Best Fest_ Spotlight_ Sweetener Product List - Limited Period Offer"   (18 Dec 2026)
+// so match the stable core phrase "Sweetener Product List" anywhere in the subject
+// (exact-phrase subject search, verified in Gmail), then re-check it in code
+// (recall notices are skipped). The newest matching email wins.
+var SWEETENER_EMAIL_SUBJECT = 'Sweetener Product List';
 var SWEETENER_EMAIL_QUERY = 'subject:"' + SWEETENER_EMAIL_SUBJECT + '" has:attachment';
 var SWEETENER_TAB_NAME    = 'sweetener_scheme';
 var SWEETENER_RAW_TAB     = 'Sweetener_Email_Raw';
@@ -6276,7 +6278,8 @@ function _importSweetenerFromEmail(by) {
     var picked = null;
     threads.forEach(function(t) {
       t.getMessages().forEach(function(m) {
-        if (_normSubj(m.getSubject()).indexOf(_normSubj(SWEETENER_EMAIL_SUBJECT)) < 0) return;
+        var subj = _normSubj(m.getSubject());
+        if (subj.indexOf(_normSubj(SWEETENER_EMAIL_SUBJECT)) < 0 || /^RECALL:/.test(subj)) return;
         var atts = m.getAttachments({ includeInlineImages: false }).filter(_isSheetAttachment);
         if (!atts.length) return;
         if (!picked || m.getDate() > picked.msg.getDate()) picked = { msg: m, atts: atts };
@@ -6620,7 +6623,7 @@ function _swColStats(data, j, hdr) {
     if (/^-?\d+(\.\d+)?$/.test(v)) { num++; sumNum += parseFloat(v); }
     if (_swPct(v, hdrSaysPct)) pct++;
     if (_swPct(v, false)) pctStrict++;
-    if (/^[A-Za-z]{1,2}\d{0,2}$/.test(v)) shortCode++;
+    if (/^[A-Za-z]{1,2}[_\-]?\d{0,2}$/.test(v)) shortCode++;
   }
   if (!n) return { text: 0, num: 0, pct: 0, pctStrict: 0, shortCode: 0, avgLen: 0, words: 0, avgNum: 0 };
   return { text: text / n, num: num / n, pct: pct / n, pctStrict: pctStrict / n, shortCode: shortCode / n,
