@@ -5379,15 +5379,30 @@ function leagueWeekFromSnap(snap, league, teams, win, leadMap){
   });
   return _leagueStdFinish(built, true);
 }
-// Caps + leader for a set of built teams.
+// Blue Cap + leader for a set of built teams (Orange Cap: see leagueOrangeCap).
 function _leagueStdFinish(built, frozen){
   const everyPlayer = [];
   built.forEach(t=>t.players.forEach(p=>everyPlayer.push({ ...p, team:t })));
-  const orangeCap = everyPlayer.slice().sort((a,b)=>(b.auto.bill-a.auto.bill)||((b.auto.billPct||0)-(a.auto.billPct||0)))[0];
   const blueCap = everyPlayer.slice().sort((a,b)=>(b.auto.completed-a.auto.completed)||(b.auto.bill-a.auto.bill))[0];
   const leader = !built[1] || built[0].total===built[1].total ? null : (built[0].total>built[1].total?built[0]:built[1]);
   return { teams:built, weeklyTeamTarget: built[0] ? built[0].weeklyTeamTarget : 0,
-    orangeCap:(orangeCap&&orangeCap.auto.bill>0)?orangeCap:null, blueCap:(blueCap&&blueCap.auto.completed>0)?blueCap:null, leader, frozen:!!frozen };
+    blueCap:(blueCap&&blueCap.auto.completed>0)?blueCap:null, leader, frozen:!!frozen };
+}
+// Orange Cap — the league player with the highest bill sales value in the calendar
+// month: ALL their bills invoiced that month, i.e. exactly their Monthly Target
+// screen figure. Order status, late-closed bills carried from an earlier month and
+// frozen weeks only affect points, never the cap. A tie goes to the higher % of
+// target. Null until the month's Monthly Target data is loaded.
+function leagueOrangeCap(teams, people){
+  const rows = [];
+  (teams||[]).forEach(t=>t.players.forEach(p=>{
+    const tr = targetRowFor(people, p); if(!tr) return;
+    const bill = Math.round(Number(tr.invoiced)||0); if(!(bill>0)) return;
+    const billTarget = Number(tr.target)>0 ? Number(tr.target) : 0;
+    rows.push({ ...p, team:t, auto:{ ...p.auto, bill, billTarget, billPct: billTarget>0 ? Math.round(bill/billTarget*1000)/10 : null } });
+  }));
+  rows.sort((a,b)=>(b.auto.bill-a.auto.bill)||((b.auto.billPct||0)-(a.auto.billPct||0)));
+  return rows[0]||null;
 }
 // ── Marriage booking ──
 // An order flagged "Marriage booking" on the order form is never charged the
@@ -5835,7 +5850,7 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
       auto.leadLost = ((leadMap[pl.match]&&leadMap[pl.match].lost)||[]).filter(x=>x>=win.startISO && x<=win.endISO).length;
       const trow = billReady ? targetRowFor(bill.people, pl) : null;
       auto.bill = trow ? leagueBillOf(trow, bill, wFrom, wTo, dim) : 0;
-      // % of the player's monthly bill-sales target achieved in this window (Orange Cap).
+      // % of the player's monthly bill-sales target achieved in this window.
       auto.billTarget = trow && trow.target>0 ? trow.target : 0;
       auto.billPct = auto.billTarget>0 ? Math.round(auto.bill/auto.billTarget*1000)/10 : null;
       // Individual weekly bill-sales target for this league week (shown on the scorecard).
@@ -5883,7 +5898,6 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
     return { ...team, players, teamBasic, teamBill, billReady, teamOrders, salesPct, playerPts, weeklyTeamTarget:teamTarget, teamTargetAch:teamAch, monthTeamTarget, targetMonthly, total };
   });
   // Individual awards over this window (used for the monthly caps):
-  // Orange Cap — highest bill sales value (eligible bill sales from the Monthly Target section);
   // Blue Cap — most completed orders (Installation Done; 4S orders once Delivered).
   const res = _leagueStdFinish(built, false);
   res.weeklyTeamTarget = weeklyTeamTarget;
@@ -5958,7 +5972,7 @@ function computeMonth(orders, league, mo, leadMap, bill){
   const capStd = _leagueMonthAgg(capLive, weekResults, msnap);
   const frozenWeeks = weekResults.filter(r=>r.std.frozen).length;
   return { teams, weekResults, wins, decidedWeeks, monthOver, champion,
-    orangeCap: capStd.orangeCap, blueCap: capStd.blueCap, monthStd: capStd, monthSnap: msnap, frozenWeeks };
+    orangeCap: leagueOrangeCap(capStd.teams, bill&&bill.people), blueCap: capStd.blueCap, monthStd: capStd, monthSnap: msnap, frozenWeeks };
 }
 
 // ── SALESMAN OF THE MONTH — points-based calculation (admin only) ──────────────
@@ -7455,7 +7469,7 @@ function LeagueScreen({ctx}) {
                 ['Revising minus points','the admin can revise the weekly target points and order deductions of any week — locked weeks included — to correct a marking. Missed follow-up / timing / dress-code marks are corrected from "Update scores" by picking that date'],
                 ['Order deductions repeat weekly','checked on the last day of every week (7th, 14th, 21st, 28th & month end) from 1 Nov 2026 and charged to the order\'s salesperson — again every week until the order\'s status is updated'],
                 ['Salesman of the Month','decided on points — see "How the Salesman of the Month is decided" below'],
-                ['Orange Cap','highest bill sales value in the month (bill sales from the Monthly Target section, orders Complete / Installation Done only) — running through the weekly battles, final at month-end'],
+                ['Orange Cap','highest bill sales value in the month (every bill invoiced in the month, whatever the order status — the same figure as the Monthly Target screen) — running, final at month-end'],
                 ['Blue Cap','most orders closed among the orders BOOKED in that month — marked Installation Done, or 4S orders marked Delivered (B2B & Free Stock excluded). Orders booked in an earlier month don\'t count'],
               ].map((r,i,arr)=>(
                 <div key={i} style={{display:'flex',gap:8,padding:'6px 0',borderBottom:i<arr.length-1?`1px solid ${T.line}`:'none'}}>
