@@ -1246,6 +1246,166 @@ function orderTotals(o) {
   return { itemsSubtotal, orderDiscPct, orderDiscAmt, taxable, cgst, sgst, total, earnest, balance, manual: !!o.manualOrder };
 }
 
+// ─── CANCELLED ITEMS + LINKED (EXCHANGE) ORDERS ──────────────
+// When a customer drops an item and orders something else in return:
+//   • the item moves from order.items to order.cancelledItems on the OLD order, so
+//     every total / report counts only what is still being sold (a fully cancelled
+//     order keeps its items and is marked with the "Cancelled" delivery status);
+//   • the NEW order points back with exchangeOfNo / exchangeOfInt;
+//   • whatever the customer already paid beyond what the old order is now worth is
+//     adjusted against the new order.
+// The credit is always worked out live from the two orders (applyExchangeLinks), so
+// a later payment, cancellation or approval on the old order reaches the new one.
+// These are derived there and never edited by hand:
+//   exchangeCredit — credit available to this order    exchangeFrom — old order's details
+//   exchangedTo    — the new order(s) booked against this one
+function cancelledLinesOf(o) {
+  if (!o) return [];
+  return [...(o.cancelledItems || []), ...(isCancelled(o) ? (o.items || []) : [])];
+}
+function hasCancellation(o) { return cancelledLinesOf(o).length > 0; }
+function isLinkedToOld(o) { return !!o && !!(String(o.exchangeOfNo || '').trim() || Number(o.exchangeOfInt)); }
+// Order value before anything was cancelled.
+function orderFullTotal(o) {
+  const c = (o && o.cancelledItems) || [];
+  return c.length ? orderTotals({ ...o, items: [...(o.items || []), ...c] }).total : orderTotals(o || {}).total;
+}
+// Money the customer actually handed over on this order (uncapped, no credit).
+function orderRawPaid(o) {
+  if (isFreeStock(o)) return 0;
+  const fin = financeSchemeOf(o && o.paymentMode);
+  if (fin === 'Bajaj Finance') return Math.max(0, orderFullTotal(o) - exchangeApplied(o));   // financier funds it in full
+  if (isB2B(o) || isChallanPayment(o)) return Number(o.earnest) || 0;
+  const later = (o.moneyReceipts || []).slice(1).reduce((s, mr) => s + (Number(mr && mr.amt) || 0), 0);
+  // The Godrej reimbursement is informational only — it is NOT counted as money
+  // received against the order, and is never added to or deducted from the total.
+  // Only the amounts actually swiped on the card(s) count: earnest is the first card,
+  // and the 2nd card onward carries its own amount.
+  const extraCardAmt = (Array.isArray(o.pineLabsCards) ? o.pineLabsCards : []).slice(1)
+    .reduce((s, c) => s + (Number(c && c.amount) || 0), 0);
+  return (Number(o.earnest) || 0) + later + extraCardAmt;
+}
+// Old-order credit this order actually uses up (never more than it is worth).
+function exchangeApplied(o) {
+  if (!isLinkedToOld(o)) return 0;
+  return Math.max(0, Math.min(Number(o.exchangeCredit) || 0, orderFullTotal(o)));
+}
+// Where an order stands after its cancellations: original value, value cancelled,
+// what is left, what was paid, and the credit to carry to a new order.
+function exchangeSettlement(o) {
+  const full = orderFullTotal(o);
+  const remaining = isCancelled(o) ? 0 : orderTotals(o).total;
+  const lines = (o.items || []).length + (o.cancelledItems || []).length;
+  let paid = Math.min(full, orderRawPaid(o) + exchangeApplied(o));
+  if (paid > 0 && full - paid <= 2 + 10 * lines) paid = full;   // same rounding tolerance as orderReceived
+  return { full, remaining, value: full - remaining, paid,
+    credit: Math.max(0, paid - remaining), due: Math.max(0, remaining - paid) };
+}
+function applyExchangeLinks(list) {
+  const all = (list || []).filter(Boolean);
+  if (!all.some(isLinkedToOld)) return list;
+  const byInt = new Map(), byNo = new Map();
+  all.forEach(o => { if (Number(o.internalNo)) byInt.set(Number(o.internalNo), o); if (o.no) byNo.set(String(o.no), o); });
+  const parentOf = o => !isLinkedToOld(o) ? null
+    : ((Number(o.exchangeOfInt) && byInt.get(Number(o.exchangeOfInt))) || byNo.get(String(o.exchangeOfNo || '')) || null);
+  const kids = new Map();
+  all.forEach(o => { const p = parentOf(o); if (p && p !== o) kids.set(p, [...(kids.get(p) || []), o]); });
+  const seq = o => Number(o.internalNo) || Infinity;   // unsaved order goes last
+  kids.forEach(a => a.sort((x, y) => (seq(x) === seq(y) ? 0 : seq(x) - seq(y))));
+  const done = new Map(), busy = new Set();
+  const resolve = o => {
+    if (done.has(o)) return done.get(o);
+    if (busy.has(o)) return o;   // orders linked in a circle — leave as stored
+    busy.add(o);
+    let out = o;
+    const p = parentOf(o);
+    if (p && p !== o) {
+      const rp = resolve(p), st = exchangeSettlement(rp), sib = kids.get(p) || [];
+      let left = st.credit;
+      for (const k of sib) { if (k === o) break; left -= Math.min(left, orderFullTotal(k)); }
+      out = { ...out, exchangeCredit: left,
+        rsoNo: o.rsoNo || p.rsoNo || '', nsoNo: o.nsoNo || (sib.length === 1 ? (p.nsoNo || '') : ''),
+        exchangeFrom: { no: p.no || '', internalNo: p.internalNo || '', date: p.date || '', value: st.value, credit: st.credit, due: st.due,
+          items: cancelledLinesOf(p).map(it => ({ code: it.code || '', name: it.name || '', qty: it.qty, amt: gstInclLine(it) })) } };
+    }
+    const mine = kids.get(o);
+    if (mine) {
+      let left = exchangeSettlement(out).credit;
+      const to = mine.map(k => { const total = orderFullTotal(k), used = Math.min(left, total); left -= used;
+        return { no: k.no || '', internalNo: k.internalNo || '', date: k.date || '', total, used }; });
+      const join = f => [...new Set(mine.map(k => String(k[f] || '').trim()).filter(Boolean))].join(', ');
+      out = { ...out, exchangedTo: to, rsoNo: out.rsoNo || join('rsoNo'), nsoNo: out.nsoNo || join('nsoNo') };
+    }
+    busy.delete(o); done.set(o, out);
+    return out;
+  };
+  return (list || []).map(o => (o ? resolve(o) : o));
+}
+const _sameOrder = (a, b) => !!a && !!b && (a === b || (!!a.no && a.no === b.no) || (Number(a.internalNo) > 0 && Number(a.internalNo) === Number(b.internalNo)));
+// The derived link fields for one order as it stands on the form (saved or not).
+// null when its old order isn't loaded — the amount saved on the sheet is kept then.
+function exchangeFieldsFor(orders, o) {
+  const rest = (orders || []).filter(x => x && !_sameOrder(x, o));
+  if (isLinkedToOld(o) && !rest.some(x => _sameOrder(x, { no: o.exchangeOfNo, internalNo: o.exchangeOfInt }))) return null;
+  const r = applyExchangeLinks([...rest, o]);
+  const me = r[r.length - 1];
+  return { exchangeCredit: isLinkedToOld(o) ? (me.exchangeCredit || 0) : 0,
+    exchangeFrom: isLinkedToOld(o) ? me.exchangeFrom : undefined, exchangedTo: me === o ? undefined : me.exchangedTo };
+}
+// Credit on an old order that no new order has used yet.
+function exchangeCreditLeft(o) {
+  if (!hasCancellation(o)) return 0;
+  return Math.max(0, exchangeSettlement(o).credit - (o.exchangedTo || []).reduce((s, x) => s + (x.used || 0), 0));
+}
+// Whether linking child → parent would make a circle.
+function exchangeWouldLoop(orders, child, parent) {
+  let p = parent;
+  for (let i = 0; p && i < 50; i++) {
+    if (_sameOrder(p, child)) return true;
+    const ref = p;
+    p = isLinkedToOld(ref) ? (orders || []).find(x => _sameOrder(x, { no: ref.exchangeOfNo, internalNo: ref.exchangeOfInt })) : null;
+  }
+  return false;
+}
+// Cancel some units on an order. qtys[i] = units of items[i] to cancel.
+function cancelOrderItems(o, { qtys, remark, rsoNo, nsoNo, by }) {
+  const items = o.items || [];
+  const n = items.map((it, i) => Math.max(0, Math.min(Number(it.qty) || 0, Number((qtys || [])[i]) || 0)));
+  const whole = items.length > 0 && items.every((it, i) => n[i] >= (Number(it.qty) || 0));
+  const names = items.map((it, i) => n[i] > 0 ? (it.name || it.code || 'Item') + ' ×' + n[i] : '').filter(Boolean).join(', ');
+  const note = [isoToDMY(istTodayISO()), by, whole ? 'Order cancelled' : 'Cancelled ' + names].filter(Boolean).join(' · ') + ' — ' + String(remark || '').trim();
+  const out = { ...o, rsoNo: String(rsoNo || '').trim(), nsoNo: String(nsoNo || '').trim(),
+    cancelRemark: [String(o.cancelRemark || '').trim(), note].filter(Boolean).join('\n') };
+  if (whole) return { ...out, deliveryStatus: 'Cancelled', deliveredItems: [] };
+  const up = it => itemUnitPrice(it);
+  const keep = [], moved = {};
+  items.forEach((it, i) => {
+    const left = (Number(it.qty) || 0) - n[i];
+    if (left > 0) { moved[i] = keep.length; keep.push(n[i] ? { ...it, qty: left, total: up(it) * left } : it); }
+  });
+  out.items = keep;
+  out.cancelledItems = [...(o.cancelledItems || []), ...items.map((it, i) => ({ ...it, qty: n[i], total: up(it) * n[i], cancelledOn: istTodayISO() })).filter(it => it.qty > 0)];
+  // Partial-delivery ticks are kept by line position — follow the lines that stay.
+  out.deliveredItems = (o.deliveredItems || []).map(d => {
+    const i = d && typeof d === 'object' ? d.i : d;
+    if (moved[i] === undefined) return null;
+    return d && typeof d === 'object' ? { ...d, i: moved[i] } : moved[i];
+  }).filter(d => d !== null);
+  return out;
+}
+// A blank order for the replacement items, carrying the customer's details over.
+function replacementOrderFor(o, salesExec) {
+  const copy = {};
+  ['customer','phone','alt','email','gstNumber','billing','billingPincode','delivery','pincode','floor','landmark','liftAvailable','liftTypes',
+   'contactPersonName','contactNumber','contactRemark','customerCode','dob','anniversary','awareness','purchasePattern','purchasingFor','orderType','marriageBooking']
+    .forEach(k => { if (o[k] !== undefined && o[k] !== null) copy[k] = o[k]; });
+  return { ...BLANK_ORDER(), ...copy, salesExec: salesExec || o.salesExec || '',
+    exchangeOfNo: o.no || '', exchangeOfInt: o.internalNo || '', rsoNo: o.rsoNo || '', nsoNo: (o.exchangedTo || []).length ? '' : (o.nsoNo || ''),
+    cancelRemark: o.cancelRemark || '' };
+}
+// What the save request carries on top of the order itself.
+function orderSaveFields(o) { return { totalWithTax: orderTotals(o).total, exchangeCredit: exchangeApplied(o) }; }
+
 // Running payment ledger for an order: the booking advance (earnest = money
 // receipt 1) plus any later part-payments recorded as amounts on money receipts
 // 2 & 3. This is what the Collectibles view and the edit screen use so the
@@ -1254,35 +1414,22 @@ function orderTotals(o) {
 // total − earnest, exactly the booking-time figure the PDF still prints.
 function orderReceived(o) {
   const { total } = orderTotals(o);
+  // Credit brought over from cancelled items on a linked old order counts as paid.
+  const credit = Math.min(exchangeApplied(o), total);
   // Bajaj Finance funds the whole order — there are no money-receipt / reimbursement
   // amounts to enter, so the showroom is paid in full at booking.
-  if (financeSchemeOf(o && o.paymentMode) === 'Bajaj Finance') {
-    return { total, received: total, balance: 0 };
-  }
-  // A B2B order collects against a single delivery challan — its amount is the
-  // earnest. There are no later money-receipt part-payments to add.
   // A FREE STOCK order takes no payment — nothing is ever outstanding.
-  if (isFreeStock(o)) return { total, received: total, balance: 0 };
-  if (isB2B(o) || isChallanPayment(o)) {
-    let received = Math.min(Number(o.earnest) || 0, total);
-    let balance = total - received;
-    const budget = 2 + 10 * ((o.items || []).length);
-    if (balance > 0 && balance <= budget) { received = total; balance = 0; }
-    return { total, received, balance };
+  if (financeSchemeOf(o && o.paymentMode) === 'Bajaj Finance' || isFreeStock(o)) {
+    return { total, received: total, balance: 0, credit };
   }
-  const later   = (o.moneyReceipts || []).slice(1).reduce((s, mr) => s + (Number(mr && mr.amt) || 0), 0);
-  // The Godrej reimbursement is informational only — it is NOT counted as money
-  // received against the order, and is never added to or deducted from the total.
-  // Only the amounts actually swiped on the card(s) count: earnest is the first card,
-  // and the 2nd card onward carries its own amount.
-  const extraCardAmt = (Array.isArray(o.pineLabsCards) ? o.pineLabsCards : []).slice(1)
-    .reduce((s, c) => s + (Number(c && c.amount) || 0), 0);
-  let received  = (Number(o.earnest) || 0) + later + extraCardAmt;
+  // A B2B / challan order collects against a single delivery challan (the earnest);
+  // every other order adds later money receipts and extra card swipes.
+  let received  = orderRawPaid(o) + credit;
   if (received > total) received = total;            // never record more than the bill
   let balance = total - received;
   const roundBudget = 2 + 10 * ((o.items || []).length);   // per-line GST rounding tolerance
   if (balance > 0 && balance <= roundBudget) { received = total; balance = 0; }
-  return { total, received, balance };
+  return { total, received, balance, credit };
 }
 
 // ─── ROLE-BASED ACCESS ──────────────────────────────────────
@@ -1330,7 +1477,8 @@ function isOrderSubmitted(o) {
 // values (see orderChangeLogText / doSaveOrder), so it can always be traced.
 // Keys that are bookkeeping / derived and never count as a change.
 const DIFF_IGNORE_KEYS = ['clientId','_queuedAt','by','byName','totalWithTax','source','amt','status',
-  'orderStatus','no','internalNo','rows','wardrobeLength','wardrobeWidth','wardrobeHeight','items'];
+  'orderStatus','no','internalNo','rows','wardrobeLength','wardrobeWidth','wardrobeHeight','items',
+  'exchangeCredit','exchangeFrom','exchangedTo'];   // derived from the linked order
 const ORDER_FIELD_LABELS = {
   customer:'Customer name', phone:'Phone', alt:'Alt. phone', email:'E-mail', gstNumber:'Customer GST No.',
   billing:'Billing address', delivery:'Delivery address', pincode:'Pincode', billingPincode:'Billing pincode', floor:'Floor', landmark:'Landmark',
@@ -1349,6 +1497,7 @@ const ORDER_FIELD_LABELS = {
   landingLength:'Landing length (cm)', landingWidth:'Landing width (cm)', landingDepth:'Landing depth (cm)',
   entryDoorWidth:'Entry door width (cm)', entryDoorHeight:'Entry door height (cm)', date:'Booking date',
   manualOrder:'Manual order', serviceFlag:'Service request', serviceIssue:'Service issue', serviceStatus:'Service status',
+  cancelledItems:'Cancelled items', cancelRemark:'Cancellation remark', rsoNo:'RSO No', nsoNo:'NSO No', exchangeOfNo:'Linked old order', exchangeOfInt:'Linked old order (internal no)',
 };
 
 // A value reduced to a comparable string: blanks / false / empty arrays are all
@@ -1429,6 +1578,7 @@ function fmtChangeVal(k, v) {
   const rs = n => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
   const nonBlank = arr => (Array.isArray(arr) ? arr : []).filter(x => !_isBlankVal(x));
   if (k === 'moneyReceipts') return nonBlank(v).map((m, i) => '#' + (i + 1) + ' ' + [m.no, m.date, m.amt ? rs(m.amt) : ''].filter(Boolean).join(' · ')).join('\n');
+  if (k === 'cancelledItems') return nonBlank(v).map(it => (it.name || it.code || 'Item') + ' ×' + (it.qty || 1) + ' = ' + rs(gstInclLine(it))).join('\n');
   if (k === 'gifts') return nonBlank(v).map(g => (g.item || '?') + ' ×' + (g.qty || 1)).join('\n');
   if (k === 'wardrobes') return nonBlank(v).map((w, i) => (w.name || 'Modular ' + (i + 1)) + ': ' + [w.length, w.width, w.height].map(x => x || '?').join(' × ') + ' cm').join('\n');
   if (k === 'rooms') return nonBlank(v).map((r, i) => (r.name || 'Room ' + (i + 1)) + ': ' + [r.width, r.height, r.depth].map(x => x || '?').join(' × ') + ' cm').join('\n');
@@ -1495,7 +1645,7 @@ function orderChangeSummary(before, after) {
 // to the backend, keeping the request well inside a sheet cell.
 function orderSnapshot(o) {
   if (!o) return o;
-  const { _queuedAt, ...rest } = o;
+  const { _queuedAt, exchangeFrom, exchangedTo, ...rest } = o;
   return { ...rest, items: (o.items || []).map(it => { const { stock, whOptions, ...x } = it || {}; return x; }) };
 }
 // The order an approval writes: the request's changed fields applied onto the
@@ -2068,7 +2218,7 @@ function generatePDF(order, copyType) {
   // always equals the Total exactly.
   const RCV      = orderReceived(order);
   const balance  = RCV.balance;
-  const paid     = totalAmt - balance;   // total paid so far (clamped so the block balances)
+  const paid     = totalAmt - balance - RCV.credit;   // paid on this order so far (clamped so the block balances)
   const earnest  = Math.min(Number(order.earnest) || 0, paid);   // booking advance (money receipt 1)
   const orderDiscPct = T2.orderDiscPct;
   const orderDiscAmt = T2.orderDiscAmt;
@@ -2567,9 +2717,40 @@ function generatePDF(order, copyType) {
     return y + giftH;
   }
 
+  // ── CANCELLED ITEMS / LINKED ORDER row — only on orders that have one. The remark
+  //    is internal, so it prints on the sales copy only. ──
+  const xchParts = [];
+  if (isLinkedToOld(order)) {
+    xchParts.push('New order in return for items cancelled from Order No. ' + (order.exchangeOfNo || '-'));
+    const from = order.exchangeFrom;
+    if (from && from.items.length) xchParts.push('Cancelled in old order: ' + from.items.map(i => (i.name || i.code) + ' x ' + i.qty + ' (' + inr(i.amt) + ')').join(', '));
+    xchParts.push('Amount adjusted from old order: ' + inr(RCV.credit) + '     |     Additional amount to pay: ' + inr(balance));
+  }
+  if (hasCancellation(order)) {
+    const st = exchangeSettlement(order);
+    xchParts.push((isCancelled(order) ? 'ORDER CANCELLED: ' : 'Cancelled items: ') + cancelledLinesOf(order).map(i => (i.name || i.code) + ' x ' + i.qty + ' (' + inr(gstInclLine(i)) + ')').join(', '));
+    xchParts.push('Original value: ' + inr(st.full) + '     |     Paid: ' + inr(st.paid) + '     |     Credit for new order: ' + inr(st.credit));
+    if ((order.exchangedTo || []).length) xchParts.push('New order booked in return: Order No. ' + order.exchangedTo.map(x => x.no).join(', '));
+  }
+  if (xchParts.length && (order.rsoNo || order.nsoNo)) xchParts.push('RSO No: ' + (order.rsoNo || '-') + '     |     NSO No: ' + (order.nsoNo || '-'));
+  if (xchParts.length && !isCustomer && order.cancelRemark) xchParts.push('Remark: ' + order.cancelRemark);
+  doc.setFont('helvetica','normal'); doc.setFontSize(7.2);
+  const pdfSafe  = t => t.replace(/×/g,'x').replace(/[—–−]/g,'-').replace(/₹/g,'Rs.').replace(/[‘’]/g,"'").replace(/[“”]/g,'"');
+  const xchLines = xchParts.reduce((a, t) => a.concat(doc.splitTextToSize(pdfSafe(t), cw-32)), []);
+  const xchH     = xchLines.length ? 4 + xchLines.length*3.4 : 0;
+  function drawExchangeRow(y) {
+    if (!xchLines.length) return y;
+    brd(ml,y,cw,xchH); vln(ml+28,y,y+xchH);
+    lbl(ml+2,y+5,'Cancelled / Linked',6.5);
+    doc.setFont('helvetica','normal'); doc.setFontSize(7.2); doc.setTextColor(...INK);
+    xchLines.forEach((ln,i)=>doc.text(ln, ml+30, y+4.4+i*3.4));
+    return y + xchH;
+  }
+
   // ── TOTALS + RECEIPT + SIGNATURE (final page only) ────────
   function drawTotalsBlock(y) {
     y = drawGiftRow(y);
+    y = drawExchangeRow(y);
     // Every CPL already includes 18% GST, so the subtotal is GST-inclusive. The
     // CGST/SGST rows are carved OUT of that inclusive amount (taxable + CGST +
     // SGST = Total) — the GST is shown for the breakup but never added on top.
@@ -2581,6 +2762,7 @@ function generatePDF(order, copyType) {
     fRows.push(['CGST @ 9%',   inr(cgst),     false]);
     fRows.push(['SGST @ 9%',   inr(sgst),     false]);
     fRows.push(['Total Amt. (incl. GST)',  inr(totalAmt), true ]);
+    if (RCV.credit > 0) fRows.push(['Adjusted (old order)', '- ' + inr(RCV.credit), false]);
     fRows.push(['Earnest Amt.',inr(earnest),  false]);
     fRows.push(['Total Paid',  inr(paid),     false]);
     fRows.push(['Balance Amt.',inr(balance),  true ]);
@@ -2752,8 +2934,8 @@ function generatePDF(order, copyType) {
   }
 
   // Totals must sit together on one page; move to a fresh page if they don't fit.
-  const nTotRows      = 6 + (orderDiscAmt > 0 ? 2 : 0);
-  const totalsBlockH  = giftH + Math.max(5.7*nTotRows, 44) + 21 /*receipt*/ + 32 /*terms*/ + 16 /*signature*/;
+  const nTotRows      = 6 + (orderDiscAmt > 0 ? 2 : 0) + (RCV.credit > 0 ? 3 : 0);
+  const totalsBlockH  = giftH + xchH + Math.max(5.7*nTotRows, 44) + 21 /*receipt*/ + 32 /*terms*/ + 16 /*signature*/;
   if (y + totalsBlockH > itemAreaBottom) {
     drawFooter();
     doc.addPage(); pageNo++;
@@ -2849,6 +3031,9 @@ const BLANK_ORDER = () => ({
   // order in the backend (see _commitGifts); kept here so they round-trip on reopen.
   gifts:[],
   orderType:'B2C', items:[],
+  // Items cancelled from this order + the old order it was booked in return for
+  // (see CANCELLED ITEMS + LINKED ORDERS). RSO / NSO No and the remark sit on both.
+  cancelledItems:[], cancelRemark:'', rsoNo:'', nsoNo:'', exchangeOfNo:'', exchangeOfInt:'', exchangeCredit:0,
   // Marriage booking — a wedding order. Never charged the league's "MIS committed,
   // not closed" minus point (delivery is held back on purpose).
   marriageBooking:false,
@@ -3263,18 +3448,19 @@ function normalizeLoadedOrder(o) {
     if (n > 0 && n < 1) return String(Math.round(n * 10000) / 100);   // 0.4 → 40, 0.075 → 7.5
     return String(n);
   };
-  const items = (o.items || []).map(it => {
+  const fixItem = it => {
     const disc = fixPct(it.disc);
     const mrp  = Number(it.mrp) || Number(it.cpl) || 0;
     const qty  = Number(it.qty) || 0;
     const up   = mrp > 0 ? mrp * (1 - (parseFloat(disc) || 0) / 100) : (Number(it.unitPrice) || 0);
     return { ...it, disc, unitPrice: up, total: up * qty };
-  });
+  };
+  const items = (o.items || []).map(fixItem), cancelledItems = (o.cancelledItems || []).map(fixItem);
   // Birthdays & anniversaries are day+month only. Collapse any legacy full-date
   // value (with a year) down to "DD/MM" on load, so even re-saving an untouched
   // old order drops the year instead of writing it back.
   const dmOnly = v => { const p = parseDayMonth(v); return (p.d && p.m) ? (String(p.d).padStart(2,'0') + '/' + String(p.m).padStart(2,'0')) : ''; };
-  return { ...o, orderDiscount: fixPct(o.orderDiscount), items, dob: dmOnly(o.dob), anniversary: dmOnly(o.anniversary) };
+  return { ...o, orderDiscount: fixPct(o.orderDiscount), items, cancelledItems, dob: dmOnly(o.dob), anniversary: dmOnly(o.anniversary) };
 }
 
 // Next auto Receipt No = a running counter of APP-booked orders. It is the highest
@@ -3768,7 +3954,9 @@ function App() {
   // refreshed from the module mirror whenever the price list re-syncs.
   const [offerEndDate,  setOfferEndDate]  = useState(() => { try { return localStorage.getItem('4s_offer_end_date')||''; } catch { return ''; } });
   useEffect(() => { setOfferEndDate(OFFER_END_DATE); }, [priceItems]);
-  const [orders,        setOrders]       = useState(() => { try { return normalizeSalesNames(JSON.parse(localStorage.getItem('4s_orders')||'[]')); } catch { return []; } });
+  const [ordersRaw,     setOrders]       = useState(() => { try { return normalizeSalesNames(JSON.parse(localStorage.getItem('4s_orders')||'[]')); } catch { return []; } });
+  // Orders with the credit / details of linked old & new orders worked out live.
+  const orders = React.useMemo(() => applyExchangeLinks(ordersRaw), [ordersRaw]);
   // Manual (paper-order) service requests — standalone requests for pre-app
   // bookings, tracked in their own backend tab, loaded alongside the orders.
   const [svcRequests,   setSvcRequests]  = useState(() => { try { return JSON.parse(localStorage.getItem('4s_svc_requests')||'[]'); } catch { return []; } });
@@ -4117,6 +4305,7 @@ function App() {
     try {
       const res = await apiGet('orders', { exec: user?.name || '' }, 30000, 2);
       if (res && res.ok) {
+        linkedReady.current = !!res.linkedOrders;
         const norm = normalizeSalesNames(res.orders);
         setOrders(norm);
         localStorage.setItem('4s_orders', JSON.stringify(norm));
@@ -4533,7 +4722,49 @@ function App() {
     finally { setLoading(false); }
   }
 
-  async function doSaveOrder(draft) {
+  // ── Cancelled items + linked orders ───────────────────────────────────────
+  const [cancelReq, setCancelReq] = useState(null);   // { order, opts } → CancelItemsModal
+  const linkedReady = useRef(false);                  // backend can store cancelled items (see loadOrders)
+  function openCancelItems(o, opts) { setCancelReq({ order: { ...BLANK_ORDER(), ...normalizeLoadedOrder(o) }, opts: opts || {} }); }
+  async function _linkedBackendReady() {
+    if (!linkedReady.current) await loadOrders({ silent:true });
+    if (linkedReady.current) return true;
+    showToast('Could not confirm the server is ready to cancel / link items — check the internet and try again in a few minutes','bad');
+    return false;
+  }
+  // Same rule as any other edit: a non-admin's change to the order's value goes to
+  // an admin for approval; everything else saves straight away.
+  async function doCancelItems(o, args) {
+    if (!(await _linkedBackendReady())) return null;
+    const live = (orders||[]).find(x => _sameOrder(x, o));
+    if (!live) { showToast('Could not find the saved order — refresh Orders and try again','bad'); return null; }
+    const before = { ...BLANK_ORDER(), ...normalizeLoadedOrder(live) };
+    const after  = { ...cancelOrderItems(o, { ...args, by: user?.name }), orderStatus:'submitted' };
+    if (normRole(user?.role) !== 'admin' && orderValueChanged(before, after)) {
+      return (await doRequestOrderChange(before, after)) ? { status:'pending', order: after } : null;
+    }
+    const saved = await doSaveOrder(after, { keepOrder: !_sameOrder(order, o) });
+    return saved ? { status:'saved', order: saved } : null;
+  }
+  function startReplacement(o) {
+    const draft = !order.no && ((order.items||[]).length > 0);
+    if (draft && !window.confirm('You have an unsaved order for '+(order.customer||'a customer')+'. Discard it and start the new order?')) return;
+    const next = replacementOrderFor(o, user?.name || '');
+    setCancelReq(null);
+    setOrder({ ...next, ...(exchangeFieldsFor(orders, next) || {}) });
+    nav('order');
+  }
+  // Link an already-booked order as the one taken in return for `oldO`'s cancelled items.
+  async function doLinkOrders(oldO, newO) {
+    if (!(await _linkedBackendReady())) return false;
+    const n = { ...BLANK_ORDER(), ...normalizeLoadedOrder(newO), exchangeOfNo: oldO.no || '', exchangeOfInt: oldO.internalNo || '',
+      rsoNo: newO.rsoNo || oldO.rsoNo || '', nsoNo: newO.nsoNo || oldO.nsoNo || '', cancelRemark: newO.cancelRemark || oldO.cancelRemark || '' };
+    const saved = await doSaveOrder({ ...n, ...(exchangeFieldsFor(orders, n) || {}) }, { keepOrder: !_sameOrder(order, newO) });
+    if (saved) showToast('Order '+(newO.no||'')+' linked to '+(oldO.no||'')+' ✓');
+    return !!saved;
+  }
+
+  async function doSaveOrder(draft, opts) {
     // Guarantee a stable idempotency key. New drafts already carry one (BLANK_ORDER),
     // this backfills any older draft/queued order so the server-side dedup still works.
     const clientId = draft.clientId || uid();
@@ -4554,12 +4785,12 @@ function App() {
           if (live) changeLog = orderChangeLogText({ ...BLANK_ORDER(), ...normalizeLoadedOrder(live) }, draft).slice(0, 20000);
         } catch(e) {}
       }
-      const res = await apiPost({ action:'saveOrder', order:{ ...draft, totalWithTax: orderTotals(draft).total, by: user?.code, byName: user?.name, changeLog } });
+      const res = await apiPost({ action:'saveOrder', order:{ ...draft, ...orderSaveFields(draft), by: user?.code, byName: user?.name, changeLog } });
       if (res.ok) {
         const saved = {...draft, no: res.orderNo, internalNo: res.internalNo, orderFormReceiptNo: res.orderFormReceiptNo || draft.orderFormReceiptNo,
           date: draft.date || res.orderDate || '', time: draft.time || res.orderTime || ''};
         rememberMeasurements(saved);
-        setOrder(saved);
+        if (!(opts && opts.keepOrder)) setOrder(saved);
         showToast('Order '+res.orderNo+' saved ✓');
         // Refresh the ledger so the next new booking picks up the latest Receipt No.
         try { loadOrders(); } catch {}
@@ -4592,7 +4823,7 @@ function App() {
     const remaining = [];
     for (const draft of q) {
       try {
-        const res = await apiPost({ action:'saveOrder', order:{ ...draft, totalWithTax: orderTotals(draft).total, by: draft.by||user?.code, byName: draft.byName||user?.name } });
+        const res = await apiPost({ action:'saveOrder', order:{ ...draft, ...orderSaveFields(draft), by: draft.by||user?.code, byName: draft.byName||user?.name } });
         if (!res || !res.ok) remaining.push(draft);
         else rememberMeasurements({...draft, no: res.orderNo, internalNo: res.internalNo});
       } catch { remaining.push(draft); }
@@ -4729,7 +4960,7 @@ function App() {
       const cur = (orders||[]).find(x => x && ((req.orderNo && x.no === req.orderNo) || (req.internalNo && Number(x.internalNo) === Number(req.internalNo))));
       const current = cur ? { ...BLANK_ORDER(), ...normalizeLoadedOrder(cur) } : req.after;
       const merged = applyOrderChange(current, req.before || {}, req.after || {});
-      order = { ...merged, totalWithTax: orderTotals(merged).total, by: user?.code,
+      order = { ...merged, ...orderSaveFields(merged), by: user?.code,
         byName: (user?.name || '') + ' (approved change by ' + (req.requestedByName || req.requestedBy || '?') + ')' };
     }
     setLoading(true);
@@ -4864,7 +5095,7 @@ function App() {
     return m;
   }, [fourSItems]);
 
-  const ctx = { user, items, priceItems, fourSItems, fourSByCode, gifts, homeLockers, orders, syncedAt, priceSyncedAt, priceSyncError, order, setOrder, selOrder, setSelOrder, loading, showToast, showCelebration, nav, back, doLogin, doSaveOrder, doUpdateWON, doUpdateDelivery, doUpdateService, doLookupCustomer, doDeleteOrder, doSignOut, syncStock, syncFourSStock, syncGifts, syncHomeLockers, syncPriceList, loadOrders, getNextReceipt,
+  const ctx = { user, items, priceItems, fourSItems, fourSByCode, gifts, homeLockers, orders, syncedAt, priceSyncedAt, priceSyncError, order, setOrder, selOrder, setSelOrder, loading, showToast, showCelebration, nav, back, doLogin, doSaveOrder, doUpdateWON, doUpdateDelivery, doUpdateService, doLookupCustomer, doDeleteOrder, openCancelItems, doCancelItems, startReplacement, doLinkOrders, doSignOut, syncStock, syncFourSStock, syncGifts, syncHomeLockers, syncPriceList, loadOrders, getNextReceipt,
     svcRequests, loadServiceRequests, doCreateServiceRequest, doUpdateServiceRequest,
     mis, misSyncedAt, misUpdateUrl, misLoading, misDiag, loadMis, notifications, unreadCount, markNotifsSeen,
     league, leagueLoading, loadLeague, doSaveLeagueScore, doSaveLeagueConfig,
@@ -4910,6 +5141,7 @@ function App() {
   return (
     <div className="app-shell">
       {screens[screen] || screens.home}
+      {cancelReq && <CancelItemsModal order={cancelReq.order} opts={cancelReq.opts} ctx={ctx} onClose={()=>setCancelReq(null)}/>}
       {toast && <Toast msg={toast.msg} type={toast.type} onClose={()=>setToast(null)}/>}
       {celebration && <OrderPlacedCelebration data={celebration} onClose={()=>setCelebration(null)}/>}
       {loading && <div style={{position:'fixed',top:16,right:16,zIndex:9998}}><Spinner size={22}/></div>}
@@ -12325,6 +12557,8 @@ function OrderFormScreen({ctx, viewOnly}) {
   // record which items are delivered (the rest stay Pending for Delivery).
   // "Rescheduled for Delivery" opens a date picker to set the new delivery date.
   function handleDeliveryChange(val){
+    // Cancelling a booked order asks for the reason and offers the new order.
+    if(/^cancel/i.test(val) && o.no && isOrderSubmitted(o)){ if(!isCancelled(o)) ctx.openCancelItems(o,{all:true}); return; }
     // Block Delivered / Installation Done until the order is fully paid
     // (order amount == earnest + money-receipt amounts).
     if((/^delivered/i.test(val) || /installation done/i.test(val)) && !canMarkDelivered(o)){
@@ -12479,7 +12713,7 @@ function OrderFormScreen({ctx, viewOnly}) {
   const {itemsSubtotal, orderDiscPct, orderDiscAmt, taxable, cgst, sgst, total, earnest} = orderTotals(o);
   // Total paid = earnest + later money receipts + extra card swipes; the balance
   // is the order value less everything the customer has paid, not just the earnest.
-  const {received: totalPaid, balance} = orderReceived(o);
+  const {received: totalPaid, balance, credit: xchCredit} = orderReceived(o);
   // Guided-form: once the user has tried to save, the validation summary + step
   // progress stay live so they can see what's left and jump straight to it.
   const [triedSave,setTriedSave] = React.useState(false);
@@ -12488,8 +12722,18 @@ function OrderFormScreen({ctx, viewOnly}) {
   // rest stay collapsed until tapped, so a new order reads as one clear step at a
   // time. A section's error keys (from collectErrors) map here so scrolling to an
   // error — or the "rooms" sub-section — opens the right parent section first.
-  const SEC_OF_ERR = { customer:'customer', address:'address', items:'items', measure:'measure', rooms:'measure', commercial:'commercial', payment:'payment', internal:'internal' };
-  const [openSecs,setOpenSecs] = React.useState(()=> viewOnly ? {customer:true,address:true,items:true,measure:true,commercial:true,payment:true,internal:true} : {customer:true});
+  const SEC_OF_ERR = { exchange:'exchange', customer:'customer', address:'address', items:'items', measure:'measure', rooms:'measure', commercial:'commercial', payment:'payment', internal:'internal' };
+  const [openSecs,setOpenSecs] = React.useState(()=> viewOnly ? {customer:true,address:true,items:true,measure:true,commercial:true,payment:true,internal:true,exchange:true} : {customer:true});
+  // Keep the credit from the linked old order (and any new order) up to date, and
+  // open the section when this order has something to show in it.
+  const hasExchange = isLinkedToOld(o) || hasCancellation(o);
+  React.useEffect(()=>{ if(hasExchange) setOpenSecs(p=>p.exchange?p:{...p,exchange:true}); },[hasExchange,o.no]);
+  React.useEffect(()=>{
+    setOrder(prev=>{
+      const f = exchangeFieldsFor(ctx.orders, prev);
+      return !f || Object.keys(f).every(k=>JSON.stringify(f[k])===JSON.stringify(prev[k])) ? prev : {...prev,...f};
+    });
+  },[ctx.orders,o.no,o.exchangeOfNo,o.exchangeOfInt]);
   const toggleSec = k => setOpenSecs(p=>({...p,[k]:!p[k]}));
   const openSection = k => setOpenSecs(p=> p[k] ? p : {...p,[k]:true});
   const scrollToSec = sec => {
@@ -12700,6 +12944,7 @@ function OrderFormScreen({ctx, viewOnly}) {
       }
     }
     if(!o.items||o.items.length===0) add('items','Add at least one item');
+    if(((o.cancelledItems||[]).length || isLinkedToOld(o)) && !String(o.cancelRemark||'').trim()) add('exchange','Cancellation remark is required');
     // An existing order (already saved / loaded for edit) already carries its SI No
     // and Order No — never re-prompt for them on an edit, only require them when
     // creating a brand-new order. A manual order's Receipt No is optional.
@@ -12710,7 +12955,10 @@ function OrderFormScreen({ctx, viewOnly}) {
     // optional at booking — they only become mandatory when the order is
     // scheduled for delivery (enforced via b2bDeliveryMissing).
     // A FREE STOCK order has no payment, so neither Payment Mode nor a Money Receipt is required.
-    if(!isB2B(o) && !isFreeStock(o) && (!o.paymentMode||!String(o.paymentMode).trim())) add('payment','Select the Payment Mode');
+    // An order taken in return for cancelled items may be covered by the old
+    // order's credit — payment details are needed only once money is entered.
+    const noPayYet = isLinkedToOld(o) && !(orderRawPaid({...o,paymentMode:''})>0);
+    if(!noPayYet && !isB2B(o) && !isFreeStock(o) && (!o.paymentMode||!String(o.paymentMode).trim())) add('payment','Select the Payment Mode');
     // A non-B2B order still needs its Money Receipt No (finance-scheme bookings —
     // Pine Labs / Bajaj Finance — don't use money receipts). A B2B order's challan
     // No / Date / Amount are NOT required to place the order. Manual (paper-replica)
@@ -12723,7 +12971,7 @@ function OrderFormScreen({ctx, viewOnly}) {
       const ds=String(o.deliveryStatus||'Pending').trim();
       if(!/^pending$/i.test(ds) && !/^cancel/i.test(ds)) b2bDeliveryMissing(o,ds).forEach(m=>add('payment',m+' is required for "'+ds+'"'));
     }
-    if(!isB2B(o) && !isFreeStock(o) && !isChallanPayment(o) && !isFinanceScheme(o) && !o.manualOrder && (!o.moneyReceipts||!o.moneyReceipts[0]||!String(o.moneyReceipts[0].no||'').trim())) add('payment','Money Receipt No is required');
+    if(!noPayYet && !isB2B(o) && !isFreeStock(o) && !isChallanPayment(o) && !isFinanceScheme(o) && !o.manualOrder && (!o.moneyReceipts||!o.moneyReceipts[0]||!String(o.moneyReceipts[0].no||'').trim())) add('payment','Money Receipt No is required');
     if(financeSchemeOf(o.paymentMode)==='Bajaj Finance' && !String(o.bajajEmi||'').trim()) add('payment','Select the Bajaj Finance EMI scheme');
     // A Pine Labs order's 2nd payment (card / cash / UPI / another Pine Labs card)
     // must carry the amount paid on it once it has been added.
@@ -12804,12 +13052,12 @@ function OrderFormScreen({ctx, viewOnly}) {
   // Live validation state drives the step progress bar and the save summary.
   const liveErrors = collectErrors();
   const STEPS = [['customer','Customer'],['address','Address'],['items','Items'],['measure','Measure'],['payment','Payment']];
-  const stepSecs = { customer:['customer'], address:['address'], items:['items'], measure:['measure','rooms'], payment:['payment','commercial','internal'] };
+  const stepSecs = { customer:['customer'], address:['address'], items:['items','exchange'], measure:['measure','rooms'], payment:['payment','commercial','internal'] };
   const stepDone = k => !liveErrors.some(e => stepSecs[k].includes(e.sec));
   // A collapsible section is "done" (green ✓) when it owns at least one required
   // field and none of them is failing. Sections with no required fields never
   // show a ✓ (they just show their number).
-  const SEC_OWNS = { customer:['customer'], address:['address'], items:['items'], measure:['measure','rooms'], commercial:['commercial'], payment:['payment'], internal:['internal'] };
+  const SEC_OWNS = { customer:['customer'], address:['address'], items:['items'], measure:['measure','rooms'], commercial:['commercial'], payment:['payment'], internal:['internal'], exchange:hasExchange?['exchange']:[] };
   const secDone = k => { const owns=SEC_OWNS[k]||[]; return owns.length>0 && !liveErrors.some(e=>owns.includes(e.sec)); };
 
   return (
@@ -13152,6 +13400,7 @@ function OrderFormScreen({ctx, viewOnly}) {
                   <div style={{fontFamily:T.mono,fontSize:15,fontWeight:700}}>₹{lineShown.toLocaleString('en-IN')}</div>
                   <div style={{fontSize:9,color:T.ink4,marginTop:1}}>×{it.qty} unit{it.qty>1?'s':''} · incl. GST</div>
                   <button onClick={()=>removeItem(i)} style={{marginTop:8,fontSize:11,color:T.bad,background:'none',border:'none',cursor:'pointer',fontWeight:600}}>REMOVE</button>
+                  {o.no && isOrderSubmitted(o) && !isCancelled(o) && <button type="button" onClick={()=>ctx.openCancelItems(o,{pick:i})} style={{display:'block',marginLeft:'auto',marginTop:6,fontSize:11,color:T.bad,background:'none',border:`1px solid ${T.bad}`,borderRadius:5,padding:'3px 7px',cursor:'pointer',fontWeight:700}}>CANCEL ITEM</button>}
                 </div>
               </div>
             </div>
@@ -13230,6 +13479,8 @@ function OrderFormScreen({ctx, viewOnly}) {
           );
         })()}
         </>)}
+        {(!viewOnly || hasExchange) && <AccordionHead secKey="exchange" n="03c" label="Cancelled items / Linked order" note={hasExchange?undefined:'Only if this order is in return for cancelled items'} open={openSecs.exchange} onToggle={()=>toggleSec('exchange')} done={secDone('exchange')}/>}
+        {openSecs.exchange && (!viewOnly || hasExchange) && <ExchangeSection o={o} setOrder={setOrder} ctx={ctx} viewOnly={viewOnly}/>}
         <AccordionHead secKey="measure" n="04" label="Site Measurements" open={openSecs.measure} onToggle={()=>toggleSec('measure')} done={needsMeasurement&&secDone('measure')} disabled={!needsMeasurement} note={needsMeasurement?(hasSofa&&hasWardrobe?'Sofa & modular wardrobe — measurements required':hasSofa?'Sofa in order — measurements required':'Modular wardrobe — measurements required'):'Not applicable for the selected items'}/>
         {openSecs.measure && needsMeasurement && (<>
         <div style={{padding:'8px 14px',background:T.paper2||'#fafafa',borderBottom:`1px solid ${T.line}`,display:'flex',alignItems:'center',gap:10,flexWrap:'wrap'}}>
@@ -13388,7 +13639,7 @@ function OrderFormScreen({ctx, viewOnly}) {
                 <Field label={`Date ${i+1}`} value={mr.date} onChange={v=>setMR(i,'date',v)} mono type="date"/>
               </div>
               <div style={{flex:1}}>
-                <Field label={`Amount ${i+1}`} value={amtVal} onChange={setAmt} mono type="number" hint={i===0?'Advance at booking':'Later payment'} error={i===0 && (Number(o.earnest)||0) > total ? `Exceeds order total ₹${total.toLocaleString('en-IN')}` : undefined}/>
+                <Field label={`Amount ${i+1}`} value={amtVal} onChange={setAmt} mono type="number" hint={i===0?'Advance at booking':'Later payment'} error={i===0 && (Number(o.earnest)||0) > orderFullTotal(o) ? `Exceeds order total ₹${orderFullTotal(o).toLocaleString('en-IN')}` : undefined}/>
               </div>
             </div>
           );});
@@ -13441,8 +13692,9 @@ function OrderFormScreen({ctx, viewOnly}) {
             <div style={{fontSize:10,color:'rgba(255,255,255,.55)',marginTop:2}}>18% GST is already included in every CPL — no separate GST is added.</div>
             <div style={{height:1,background:'rgba(255,255,255,.2)',margin:'8px 0'}}/>
             <div style={{display:'flex',justifyContent:'space-between',fontSize:18,fontWeight:700}}><span>TOTAL</span><span>₹{total.toLocaleString('en-IN')}</span></div>
+            {xchCredit>0&&<div style={{display:'flex',justifyContent:'space-between',fontSize:13,marginTop:4,color:'#7ee0a8'}}><span>Adjusted from order {o.exchangeOfNo}</span><span>−₹{xchCredit.toLocaleString('en-IN')}</span></div>}
             <div style={{display:'flex',justifyContent:'space-between',fontSize:13,marginTop:4,color:'rgba(255,255,255,.6)'}}><span>Earnest</span><span>₹{earnest.toLocaleString('en-IN')}</span></div>
-            <div style={{display:'flex',justifyContent:'space-between',fontSize:13,marginTop:2,color:'rgba(255,255,255,.85)'}}><span>Total Paid</span><span>₹{totalPaid.toLocaleString('en-IN')}</span></div>
+            <div style={{display:'flex',justifyContent:'space-between',fontSize:13,marginTop:2,color:'rgba(255,255,255,.85)'}}><span>Total Paid</span><span>₹{(totalPaid-xchCredit).toLocaleString('en-IN')}</span></div>
             <div style={{display:'flex',justifyContent:'space-between',fontSize:15,fontWeight:700,color:balance<0?'#ff8a80':'#ffd27a',marginTop:2}}><span>{balance<0?'Overpaid':'Balance'}</span><span>₹{Math.abs(balance).toLocaleString('en-IN')}</span></div>
             {priv&&(
               <>
@@ -13548,6 +13800,243 @@ function WarehouseSplitModal({item, fourS, onCancel, onConfirm}) {
 }
 
 // Compact read-out of a partial delivery: delivered vs. pending items + an edit link.
+// ─── Cancelled items / linked orders UI ──────────────────────
+const _rs = n => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
+
+// The money side of a cancellation, for whichever order is on screen: the new order
+// (what is still to pay after the adjustment) or the old one (credit to carry over).
+function ExchangeSummary({ o, pending }) {
+  const rows = [], big = [];
+  if (isLinkedToOld(o) && !(o.items || []).length) {
+    if (o.exchangeFrom) rows.push(['Cancelled items (order ' + (o.exchangeFrom.no || '—') + ')', _rs(o.exchangeFrom.value)]);
+    big.push(['Credit to adjust in this order', _rs(o.exchangeCredit), '#7ee0a8']);
+  } else if (isLinkedToOld(o)) {
+    const from = o.exchangeFrom, rcv = orderReceived(o), applied = rcv.credit, avail = Number(o.exchangeCredit) || 0;
+    if (from) {
+      const diff = rcv.total - from.value;
+      rows.push(['Cancelled items (order ' + (from.no || '—') + ')', _rs(from.value)]);
+      rows.push(['New order value', _rs(rcv.total)]);
+      rows.push(['Price difference', (diff < 0 ? '− ' : '+ ') + _rs(Math.abs(diff))]);
+    } else rows.push(['New order value', _rs(rcv.total)]);
+    rows.push(['Paid earlier, adjusted here', '− ' + _rs(applied)]);
+    rows.push(['Paid on this order', '− ' + _rs(rcv.received - applied)]);
+    big.push(['Additional amount to pay', _rs(rcv.balance), rcv.balance > 0 ? '#ffd27a' : '#7ee0a8']);
+    if (avail - exchangeApplied(o) > 0) big.push(['Extra credit left (refund / next order)', _rs(avail - exchangeApplied(o)), '#7ee0a8']);
+    if (from && from.due > 0) rows.push(['Still due on old order ' + (from.no || ''), _rs(from.due)]);
+  }
+  if (hasCancellation(o)) {
+    const s = exchangeSettlement(o), used = (o.exchangedTo || []).reduce((t, x) => t + (x.used || 0), 0);
+    rows.push(['Original order value', _rs(s.full)]);
+    rows.push(['Cancelled items', '− ' + _rs(s.value)]);
+    rows.push(['Order value now', _rs(s.remaining)]);
+    rows.push(['Paid by customer', _rs(s.paid)]);
+    if (used > 0) rows.push(['Adjusted in new order', '− ' + _rs(used)]);
+    if (s.due > 0) big.push(['Balance still due on this order', _rs(s.due), '#ffd27a']);
+    big.push([used > 0 ? 'Credit left (refund / next order)' : 'Credit to adjust in new order', _rs(Math.max(0, s.credit - used)), '#7ee0a8']);
+  }
+  if (!rows.length) return null;
+  return (
+    <div style={{background:T.ink,color:'#fff',borderRadius:8,padding:'12px 14px',fontFamily:T.mono}}>
+      {rows.map(([k,v],i)=><div key={i} style={{display:'flex',justifyContent:'space-between',gap:10,padding:'2px 0',fontSize:12,color:'rgba(255,255,255,.75)'}}><span>{k}</span><span style={{whiteSpace:'nowrap'}}>{v}</span></div>)}
+      <div style={{height:1,background:'rgba(255,255,255,.2)',margin:'7px 0'}}/>
+      {big.map(([k,v,c],i)=><div key={i} style={{display:'flex',justifyContent:'space-between',gap:10,padding:'2px 0',fontSize:14,fontWeight:700,color:c}}><span>{k}</span><span style={{whiteSpace:'nowrap'}}>{v}</span></div>)}
+      {pending && <div style={{fontSize:10.5,color:'#ffd27a',marginTop:6,lineHeight:1.5,fontFamily:T.sans}}>⏳ {pending}</div>}
+    </div>
+  );
+}
+
+// Struck-through list of cancelled lines.
+function CancelledLines({ lines, onRestore }) {
+  return (lines || []).map((it, i) => (
+    <div key={i} style={{display:'flex',alignItems:'center',gap:10,padding:'9px 14px',background:T.badSoft,borderBottom:`1px solid ${T.line}`}}>
+      <div style={{flex:1,minWidth:0}}>
+        <div style={{fontSize:12.5,fontWeight:600,color:T.bad,textDecoration:'line-through'}}>{it.name||it.code||'Item'}</div>
+        <div style={{fontSize:10,color:T.ink4,fontFamily:T.mono,marginTop:1}}>{it.code} · ×{it.qty}{it.cancelledOn?' · cancelled '+isoToDMY(it.cancelledOn):''}</div>
+      </div>
+      <div style={{textAlign:'right',flexShrink:0}}>
+        <div style={{fontFamily:T.mono,fontSize:12.5,fontWeight:700,color:T.bad}}>{_rs(it.amt!=null?it.amt:gstInclLine(it))}</div>
+        {onRestore && <button type="button" onClick={()=>onRestore(i)} style={{marginTop:3,fontSize:10.5,color:T.green,background:'none',border:'none',cursor:'pointer',fontWeight:700,padding:0}}>UNDO CANCEL</button>}
+      </div>
+    </div>
+  ));
+}
+
+// Pick another order: the same customer's orders first, or search any order.
+function OrderPicker({ orders, phone, filter, onPick, empty }) {
+  const [q, setQ] = useState('');
+  const t = q.trim().toLowerCase(), ph = _normPhone(phone);
+  const list = (orders || []).filter(x => x && x.no && filter(x)).filter(x => t
+    ? [x.no, x.won, x.customer, x.phone].some(v => String(v || '').toLowerCase().includes(t))
+    : (ph.length === 10 && _normPhone(x.phone) === ph)).slice(0, 12);
+  return (
+    <div>
+      <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search order no, SO no, customer or phone…"
+        style={{width:'100%',border:`1px solid ${T.line}`,borderRadius:8,padding:'10px 12px',fontSize:14,fontFamily:T.sans,background:'#fff',color:T.ink}}/>
+      <div style={{marginTop:6}}>
+        {list.map(x=>(
+          <div key={x.no} onClick={()=>onPick(x)} style={{display:'flex',alignItems:'center',gap:10,padding:'9px 12px',background:'#fff',border:`1px solid ${T.line}`,borderRadius:8,marginBottom:5,cursor:'pointer'}}>
+            <div style={{flex:1,minWidth:0}}>
+              <div style={{fontFamily:T.mono,fontSize:12,fontWeight:700}}>{x.no} <span style={{color:T.ink4,fontWeight:500}}>· {x.date}</span></div>
+              <div style={{fontSize:12,color:T.ink2}}>{x.customer} · {(x.items||[]).length} item{(x.items||[]).length===1?'':'s'}{hasCancellation(x)?' · '+cancelledLinesOf(x).length+' cancelled':''}</div>
+            </div>
+            <div style={{fontFamily:T.mono,fontSize:12,fontWeight:700}}>{_rs(orderTotals(x).total)}</div>
+            <span style={{fontSize:11,fontWeight:800,color:T.green}}>LINK</span>
+          </div>
+        ))}
+        {!list.length && <div style={{fontSize:12,color:T.ink4,padding:'8px 2px'}}>{t ? 'No matching order.' : (empty || 'No other order for this customer — search above.')}</div>}
+      </div>
+    </div>
+  );
+}
+
+// The "Cancelled items / linked order" section of the order form.
+function ExchangeSection({ o, setOrder, ctx, viewOnly }) {
+  const setF = (k, v) => setOrder(prev => ({ ...prev, [k]: v }));
+  const linked = isLinkedToOld(o), cxl = hasCancellation(o), to = o.exchangedTo || [];
+  const find = r => (ctx.orders || []).find(x => _sameOrder(x, r));
+  const old = linked ? find({ no: o.exchangeOfNo, internalNo: o.exchangeOfInt }) : null;
+  const oldPending = old && pendingChangesFor(ctx.changeRequests, old).length > 0;
+  const open = r => { const x = find(r); if (x && o.no) ctx.setOrder({ ...BLANK_ORDER(), ...normalizeLoadedOrder(x) }); };
+  const linkRow = (label, r, extra) => (
+    <div key={label+r.no} style={{display:'flex',alignItems:'center',gap:10,padding:'11px 14px',background:T.blueSoft,borderBottom:`1px solid ${T.blueLine}`}}>
+      <span style={{fontSize:16}}>🔗</span>
+      <div style={{flex:1,minWidth:0}}>
+        <div style={{fontSize:10,fontWeight:700,color:T.ink4,letterSpacing:.8}}>{label}</div>
+        <div style={{fontFamily:T.mono,fontSize:14,fontWeight:700,color:T.blue}}>{r.no||'—'}{r.date?<span style={{fontSize:11,color:T.ink4,fontWeight:500}}> · {r.date}</span>:null}</div>
+      </div>
+      {extra}
+      {o.no && find(r) && <button type="button" onClick={()=>open(r)} style={{fontSize:11,fontWeight:700,color:T.blue,background:'#fff',border:`1px solid ${T.blueLine}`,borderRadius:6,padding:'6px 10px',cursor:'pointer'}}>OPEN</button>}
+    </div>
+  );
+  const restore = i => setOrder(prev => {
+    const c = (prev.cancelledItems || []), { cancelledOn, ...it } = c[i];
+    return { ...prev, items: [...(prev.items || []), it], cancelledItems: c.filter((_, j) => j !== i) };
+  });
+  return (
+    <div>
+      {linked && linkRow('OLD ORDER (ITEMS CANCELLED FROM)', { no: o.exchangeOfNo, internalNo: o.exchangeOfInt, date: old && old.date },
+        !viewOnly && <button type="button" onClick={()=>{ if(window.confirm('Remove the link to old order '+(o.exchangeOfNo||'')+'? Its credit will no longer be adjusted here.')) setOrder(prev=>({...prev,exchangeOfNo:'',exchangeOfInt:'',exchangeCredit:0,exchangeFrom:undefined})); }} style={{fontSize:11,fontWeight:700,color:T.bad,background:'none',border:'none',cursor:'pointer'}}>UNLINK</button>)}
+      {linked && o.exchangeFrom && <CancelledLines lines={o.exchangeFrom.items}/>}
+      {to.map(r => linkRow('NEW ORDER (BOOKED IN RETURN)', r))}
+      {cxl && <CancelledLines lines={cancelledLinesOf(o)} onRestore={(!viewOnly && !isCancelled(o)) ? restore : null}/>}
+      {!linked && !cxl && !viewOnly && (
+        <div style={{padding:'11px 14px',background:'#fff',borderBottom:`1px solid ${T.line}`}}>
+          <div style={{fontSize:12,color:T.ink3,lineHeight:1.5,marginBottom:8}}>Is this order in return for items cancelled from an <b>old order</b>? Link it here and the amount already paid is adjusted.</div>
+          <OrderPicker orders={ctx.orders} phone={o.phone} filter={x=>hasCancellation(x) && !_sameOrder(x,o) && !exchangeWouldLoop(ctx.orders,o,x)}
+            empty="No order with cancelled items for this customer — search above."
+            onPick={x=>setOrder(prev=>({...prev,exchangeOfNo:x.no||'',exchangeOfInt:x.internalNo||'',rsoNo:prev.rsoNo||x.rsoNo||'',nsoNo:prev.nsoNo||x.nsoNo||'',cancelRemark:prev.cancelRemark||x.cancelRemark||''}))}/>
+        </div>
+      )}
+      {(linked || cxl) && (<>
+        <div style={{display:'flex',background:'#fff'}}>
+          <div style={{flex:1,borderRight:`1px solid ${T.line}`}}><Field label="RSO No" value={o.rsoNo||''} onChange={v=>setF('rsoNo',v)} mono/></div>
+          <div style={{flex:1}}><Field label="NSO No" value={o.nsoNo||''} onChange={v=>setF('nsoNo',v)} mono/></div>
+        </div>
+        <Field label="Cancellation Remark" value={o.cancelRemark||''} onChange={v=>setF('cancelRemark',v)} multiline required placeholder="Why was the item cancelled? Add all details…"/>
+        <div style={{padding:'12px 14px',background:T.paper,borderBottom:`1px solid ${T.line}`}}>
+          <ExchangeSummary o={o} pending={oldPending ? 'A change on old order '+(o.exchangeOfNo||'')+' is waiting for admin approval — the credit updates here by itself once it is approved.' : ''}/>
+        </div>
+      </>)}
+      {!viewOnly && o.no && o.status!=='draft' && isOrderSubmitted(o) && (
+        <div style={{display:'flex',gap:8,padding:'10px 14px',background:'#fff',borderBottom:`1px solid ${T.line}`,flexWrap:'wrap'}}>
+          {!isCancelled(o) && <Btn size="sm" onClick={()=>ctx.openCancelItems(o)}>✕ Cancel items</Btn>}
+          {cxl && <Btn size="sm" primary onClick={()=>ctx.openCancelItems(o,{link:true})}>+ New order in return</Btn>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Mark items of a saved order as cancelled, then book / link the new order.
+// opts.all — start with everything ticked · opts.pick — start with that line ticked
+// opts.link — the items are already cancelled, go straight to the new order.
+function CancelItemsModal({ order, opts, ctx, onClose }) {
+  const items = order.items || [];
+  const [qtys, setQtys] = useState(() => items.map((it, i) => (opts.all || opts.pick === i) ? (Number(it.qty) || 0) : 0));
+  const [remark, setRemark] = useState('');
+  const [rsoNo, setRso] = useState(order.rsoNo || '');
+  const [nsoNo, setNso] = useState(order.nsoNo || '');
+  const [tried, setTried] = useState(false);
+  const [done, setDone] = useState(opts.link ? { order, status: 'saved' } : null);
+  const [picking, setPicking] = useState(false);
+  const any = qtys.some(q => q > 0);
+  const after = any ? cancelOrderItems(order, { qtys, remark, rsoNo, nsoNo }) : null;
+  const preview = after && { ...after, ...(exchangeFieldsFor(ctx.orders, after) || {}) };
+  const setQ = (i, v) => setQtys(p => p.map((x, j) => j === i ? Math.max(0, Math.min(Number(items[i].qty) || 0, v)) : x));
+  const mine = String(ctx.user?.code || ctx.user?.name || '').toLowerCase();
+  const waiting = pendingChangesFor(ctx.changeRequests, order).some(r => String(r.requestedBy || '').toLowerCase() === mine);
+
+  async function confirm() {
+    setTried(true);
+    if (!any) return ctx.showToast('Tick at least one item to cancel', 'bad');
+    if (!remark.trim()) return ctx.showToast('Cancellation remark is required', 'bad');
+    const r = await ctx.doCancelItems(order, { qtys, remark, rsoNo, nsoNo });
+    if (r) setDone(r);
+  }
+  const live = done && ((ctx.orders || []).find(x => _sameOrder(x, done.order) && hasCancellation(x)) || done.order);
+  const box = { width:'100%', border:`1px solid ${T.line}`, borderRadius:8, padding:'10px 12px', fontSize:14, background:'#fff', color:T.ink };
+  const cap = { fontSize:10, fontWeight:700, color:T.ink4, letterSpacing:.8, marginBottom:5 };
+  return (
+    <div style={{position:'fixed',inset:0,zIndex:9990,background:'rgba(10,15,13,.45)',display:'flex',alignItems:'flex-end',justifyContent:'center'}} onClick={onClose}>
+      <div onClick={e=>e.stopPropagation()} style={{width:'100%',maxWidth:480,background:T.paper,borderTopLeftRadius:16,borderTopRightRadius:16,maxHeight:'92vh',display:'flex',flexDirection:'column',animation:'slideUp .2s ease'}}>
+        <div style={{padding:'14px 18px 10px',borderBottom:`1px solid ${T.line}`}}>
+          <div style={{fontSize:17,fontWeight:700,letterSpacing:-0.3}}>{done ? (opts.link ? 'New order in return' : done.status==='pending' ? 'Sent for admin approval' : 'Items cancelled ✓') : 'Cancel items'}</div>
+          <div style={{fontSize:11.5,color:T.ink4,marginTop:2}}><span style={{fontFamily:T.mono}}>{order.no}</span> · {order.customer}</div>
+        </div>
+        {!done ? (<>
+          <div style={{overflowY:'auto',flex:1}}>
+            {waiting && <div style={{padding:'9px 18px',background:T.warnSoft,color:T.warn,fontSize:12,fontWeight:600,lineHeight:1.5}}>You already have a change on this order waiting for admin approval. It must be approved or rejected before you cancel items.</div>}
+            {items.map((it,i)=>{ const max=Number(it.qty)||0, q=qtys[i]; return (
+              <div key={i} style={{display:'flex',alignItems:'center',gap:12,padding:'11px 18px',background:q>0?T.badSoft:'#fff',borderBottom:`1px solid ${T.line}`}}>
+                <input type="checkbox" aria-label={'Cancel '+(it.name||it.code||'item')} checked={q>0} onChange={()=>setQ(i,q>0?0:max)} style={{width:20,height:20,accentColor:T.bad,cursor:'pointer',flexShrink:0}}/>
+                <div style={{flex:1,minWidth:0}} onClick={()=>setQ(i,q>0?0:max)}>
+                  <div style={{fontSize:13,fontWeight:600,color:T.ink}}>{it.name||it.code||('Item '+(i+1))}</div>
+                  <div style={{fontSize:10,color:T.ink4,fontFamily:T.mono,marginTop:1}}>{it.code} · ×{max} · {_rs(gstInclLine(it))}</div>
+                </div>
+                {q>0 && max>1 && (
+                  <div style={{display:'flex',alignItems:'center',gap:7,flexShrink:0}}>
+                    <button type="button" onClick={()=>setQ(i,q-1)} style={{width:28,height:28,borderRadius:6,border:`1px solid ${T.line}`,background:'#fff',cursor:'pointer',fontWeight:700}}>−</button>
+                    <span style={{fontFamily:T.mono,fontSize:13,fontWeight:700}}>{q}/{max}</span>
+                    <button type="button" onClick={()=>setQ(i,q+1)} style={{width:28,height:28,borderRadius:6,border:`1px solid ${T.line}`,background:'#fff',cursor:'pointer',fontWeight:700}}>+</button>
+                  </div>
+                )}
+              </div>
+            );})}
+            <div style={{padding:'14px 18px',display:'flex',flexDirection:'column',gap:12}}>
+              <div>
+                <div style={cap}>REMARK <span style={{color:T.bad}}>*</span></div>
+                <textarea value={remark} onChange={e=>setRemark(e.target.value)} rows={3} placeholder="Why was it cancelled, what does the customer want instead, any other details…"
+                  style={{...box,fontFamily:T.sans,resize:'vertical',borderColor:tried&&!remark.trim()?T.bad:T.line}}/>
+                {tried && !remark.trim() && <div style={{fontSize:11,color:T.bad,fontWeight:600,marginTop:3}}>Remark is mandatory</div>}
+              </div>
+              <div style={{display:'flex',gap:10}}>
+                <div style={{flex:1}}><div style={cap}>RSO NO</div><input value={rsoNo} onChange={e=>setRso(e.target.value)} placeholder="Can be added later" style={{...box,fontFamily:T.mono}}/></div>
+                <div style={{flex:1}}><div style={cap}>NSO NO</div><input value={nsoNo} onChange={e=>setNso(e.target.value)} placeholder="Can be added later" style={{...box,fontFamily:T.mono}}/></div>
+              </div>
+              {preview && <ExchangeSummary o={{...preview,exchangeOfNo:'',exchangeOfInt:''}}/>}
+            </div>
+          </div>
+          <div style={{padding:'10px 16px 14px',borderTop:`1px solid ${T.line}`,background:'#fff',display:'flex',gap:8}}>
+            <Btn onClick={onClose}>Back</Btn>
+            <div style={{flex:1}}><Btn danger full disabled={ctx.loading||waiting||!any} onClick={confirm}>{preview&&isCancelled(preview)?'Cancel whole order':'Cancel selected items'}</Btn></div>
+          </div>
+        </>) : (<>
+          <div style={{overflowY:'auto',flex:1,padding:'14px 18px',display:'flex',flexDirection:'column',gap:12}}>
+            {done.status==='pending' && <div style={{padding:'9px 12px',background:T.warnSoft,color:T.warn,borderRadius:8,fontSize:12,fontWeight:600,lineHeight:1.5}}>Cancelling items changes the order value, so an admin has to approve it. You can book the new order now — the credit is adjusted in it as soon as the cancellation is approved.</div>}
+            <ExchangeSummary o={{...live,exchangeOfNo:'',exchangeOfInt:''}}/>
+            <Btn primary full onClick={()=>ctx.startReplacement(live)}>Book new order now →</Btn>
+            {done.status!=='pending' && (picking
+              ? <OrderPicker orders={ctx.orders} phone={order.phone} filter={x=>!isLinkedToOld(x) && !isCancelled(x) && !_sameOrder(x,order) && !exchangeWouldLoop(ctx.orders,x,live)}
+                  onPick={async x=>{ if(await ctx.doLinkOrders(live,x)) onClose(); }}/>
+              : <Btn full onClick={()=>setPicking(true)}>Link an order already booked</Btn>)}
+          </div>
+          <div style={{padding:'10px 16px 14px',borderTop:`1px solid ${T.line}`,background:'#fff'}}><Btn full onClick={onClose}>{opts.link?'Close':'Do it later'}</Btn></div>
+        </>)}
+      </div>
+    </div>
+  );
+}
+
 function PartialDeliverySummary({order, onEdit}) {
   const items = order.items || [];
   const del = order.deliveredItems || [];
@@ -13568,8 +14057,9 @@ function PartialDeliverySummary({order, onEdit}) {
 // order-history row so the wording stays identical everywhere.
 function orderWhatsAppMessage(o) {
   const {total, earnest} = orderTotals(o);
-  const {received: totalPaid, balance} = orderReceived(o);
-  return `Dear ${o.customer||'Customer'},\n\nYour order *#${o.no||'—'}* from 4S Interiors has been confirmed.\n\n*Items:*\n${(o.items||[]).map(i=>`• ${i.name} × ${i.qty} = ₹${gstInclLine(i).toLocaleString('en-IN')}`).join('\n')}\n\n*Total (incl. GST):* ₹${total.toLocaleString('en-IN')}\n*Advance Paid:* ₹${earnest.toLocaleString('en-IN')}\n*Total Paid:* ₹${totalPaid.toLocaleString('en-IN')}\n*Balance:* ₹${balance.toLocaleString('en-IN')}\n\nExpected delivery: ${o.plannedDly||'TBD'}\n\n4S Interiors, Patia, Bhubaneswar\n📞 0674-2744906\n_Authorised Dealer — Godrej Interio_`;
+  const {received, balance, credit} = orderReceived(o);
+  const totalPaid = received - credit;
+  return `Dear ${o.customer||'Customer'},\n\nYour order *#${o.no||'—'}* from 4S Interiors has been confirmed.\n\n*Items:*\n${(o.items||[]).map(i=>`• ${i.name} × ${i.qty} = ₹${gstInclLine(i).toLocaleString('en-IN')}`).join('\n')}\n\n*Total (incl. GST):* ₹${total.toLocaleString('en-IN')}${credit>0?`\n*Adjusted from order #${o.exchangeOfNo}:* ₹${credit.toLocaleString('en-IN')}`:''}\n*Advance Paid:* ₹${earnest.toLocaleString('en-IN')}\n*Total Paid:* ₹${totalPaid.toLocaleString('en-IN')}\n*Balance:* ₹${balance.toLocaleString('en-IN')}\n\nExpected delivery: ${o.plannedDly||'TBD'}\n\n4S Interiors, Patia, Bhubaneswar\n📞 0674-2744906\n_Authorised Dealer — Godrej Interio_`;
 }
 
 // The native PdfSaver Capacitor plugin, present only inside the installed app
@@ -13747,7 +14237,8 @@ async function sharePineLabsReimbursement(o, showToast){
 // is then added back on the order via "+ ADD SO".
 function salesTeamOrderMessage(o) {
   const {total, earnest} = orderTotals(o);
-  const {received: totalPaid, balance} = orderReceived(o);
+  const {received, balance, credit} = orderReceived(o);
+  const totalPaid = received - credit;
   const qty = (o.items||[]).reduce((s,i)=>s+(Number(i.qty)||0),0);
   return `*New order — please place in Salesforce* 🧾\n\n`+
     `Order No: *${o.no||'—'}*\n`+
@@ -13755,6 +14246,8 @@ function salesTeamOrderMessage(o) {
     `Sales Exec: ${o.salesExec||'—'}\n`+
     `Items: ${qty} nos\n`+
     `Total (incl. GST): ₹${total.toLocaleString('en-IN')}\n`+
+    (isLinkedToOld(o)?`In return for cancelled items of order: ${o.exchangeOfNo} (₹${credit.toLocaleString('en-IN')} adjusted)\n`:'')+
+    (o.rsoNo||o.nsoNo?`RSO No: ${o.rsoNo||'—'} · NSO No: ${o.nsoNo||'—'}\n`:'')+
     `Advance Paid: ₹${earnest.toLocaleString('en-IN')}\n`+
     `Total Paid: ₹${totalPaid.toLocaleString('en-IN')}\n`+
     `Balance: ₹${balance.toLocaleString('en-IN')}\n\n`+
@@ -13798,7 +14291,8 @@ function PDFPreviewScreen({ctx}) {
   const {order,nav,back,showToast} = ctx;
   const o = order;
   const {itemsSubtotal, orderDiscPct, orderDiscAmt, cgst, sgst, total, earnest} = orderTotals(o);
-  const {received: totalPaid, balance} = orderReceived(o);
+  const {received, balance, credit} = orderReceived(o);
+  const totalPaid = received - credit;
   // Order QR — rendered directly into a mounted node via qrcodejs (its intended
   // usage). Earlier versions built the QR in a DETACHED div and read
   // canvas.toDataURL(), which comes back blank in the Android WebView / some
@@ -13891,12 +14385,19 @@ function PDFPreviewScreen({ctx}) {
                 </div>
               ))}
             </div>
+            {(isLinkedToOld(o)||hasCancellation(o)) && <div style={{padding:'7px 8px',background:T.paper,border:`1px solid ${T.line}`,borderRadius:4,marginBottom:10,fontSize:9,lineHeight:1.6,color:T.ink2}}>
+              {isLinkedToOld(o) && <div>🔗 In return for items cancelled from old order <b style={{fontFamily:T.mono}}>{o.exchangeOfNo}</b></div>}
+              {hasCancellation(o) && <div style={{color:T.bad}}>Cancelled: {cancelledLinesOf(o).map(i=>(i.name||i.code)+' ×'+i.qty).join(', ')}</div>}
+              {(o.exchangedTo||[]).length>0 && <div>🔗 New order in return: <b style={{fontFamily:T.mono}}>{o.exchangedTo.map(x=>x.no).join(', ')}</b></div>}
+              {(o.rsoNo||o.nsoNo) && <div style={{fontFamily:T.mono}}>RSO No: {o.rsoNo||'—'} · NSO No: {o.nsoNo||'—'}</div>}
+            </div>}
             <div style={{display:'flex',justifyContent:'flex-end',marginBottom:12}}>
               <div style={{width:170,fontFamily:T.mono,fontSize:9}}>
                 <div style={{display:'flex',justifyContent:'space-between',padding:'1.5px 0',color:T.ink3}}><span>Subtotal (incl. GST)</span><span>₹{(total+orderDiscAmt).toLocaleString('en-IN')}</span></div>
                 {orderDiscAmt>0&&<div style={{display:'flex',justifyContent:'space-between',padding:'1.5px 0',color:T.bad}}><span>Order disc {(orderDiscPct*100).toLocaleString('en-IN')}%</span><span>−₹{orderDiscAmt.toLocaleString('en-IN')}</span></div>}
                 {[['CGST 9% (incl.)',cgst],['SGST 9% (incl.)',sgst]].map(([k,v])=><div key={k} style={{display:'flex',justifyContent:'space-between',padding:'1.5px 0',color:T.ink3}}><span>{k}</span><span>₹{v.toLocaleString('en-IN')}</span></div>)}
                 <div style={{borderTop:`1px solid ${T.ink}`,marginTop:2,paddingTop:3,display:'flex',justifyContent:'space-between',fontWeight:700,fontSize:11,color:T.ink}}><span>TOTAL</span><span>₹{total.toLocaleString('en-IN')}</span></div>
+                {credit>0&&<div style={{display:'flex',justifyContent:'space-between',color:T.green,marginTop:1}}><span>Adj. from {o.exchangeOfNo}</span><span>−₹{credit.toLocaleString('en-IN')}</span></div>}
                 <div style={{display:'flex',justifyContent:'space-between',color:T.green,marginTop:1}}><span>Earnest</span><span>₹{earnest.toLocaleString('en-IN')}</span></div>
                 <div style={{display:'flex',justifyContent:'space-between',color:T.green,marginTop:1}}><span>Total Paid</span><span>₹{totalPaid.toLocaleString('en-IN')}</span></div>
                 <div style={{display:'flex',justifyContent:'space-between',fontWeight:700,color:balance>0?T.bad:T.ink,marginTop:1}}><span>Balance</span><span>₹{balance.toLocaleString('en-IN')}</span></div>
@@ -14458,6 +14959,7 @@ function HistoryScreen({ctx}) {
     if(!t) return true;
     if(String(o.no||'').toLowerCase().includes(t)) return true;
     if(String(o.won||'').toLowerCase().includes(t)) return true;
+    if([o.rsoNo,o.nsoNo,o.exchangeOfNo].some(v=>v && String(v).toLowerCase().includes(t))) return true;
     if(String(o.customer||'').toLowerCase().includes(t)) return true;
     const digits = t.replace(/\D/g,'');
     if(digits){
@@ -14553,6 +15055,8 @@ function HistoryScreen({ctx}) {
 
   async function changeDelivery(o, val){
     if(!val || val===(o.deliveryStatus||'Pending')) return;
+    // Cancelling a booked order asks for the reason and offers the new order.
+    if(/^cancel/i.test(val) && o.no && isOrderSubmitted(o)){ ctx.openCancelItems(o,{all:true}); return; }
     // An order can't be Delivered / Installation Done until it is fully paid
     // (order amount == earnest + money-receipt amounts).
     if((/^delivered/i.test(val) || /installation done/i.test(val)) && !canMarkDelivered(o)){
@@ -14634,7 +15138,16 @@ function HistoryScreen({ctx}) {
                 const dlIso = (o.plannedDly&&o.plannedDly.length>=8?o.plannedDly:'')||(misForOrder(mis,o)?.deliveryDate)||'';
                 return dlIso ? <div style={{fontSize:11,color:T.ink3,marginTop:2}}>Delivery: <span style={{fontFamily:T.mono,fontWeight:600,color:T.ink2}}>{prettyDate(dlIso)}</span></div> : null;
               })()}
-              <div style={{fontSize:11,marginTop:2}}>Balance: <span style={{fontFamily:T.mono,fontWeight:700,color:bal>0?T.bad:T.ok}}>{bal>0?'₹'+bal.toLocaleString('en-IN'):'Fully Paid'}</span></div>
+              {!isCancelled(o) && <div style={{fontSize:11,marginTop:2}}>Balance: <span style={{fontFamily:T.mono,fontWeight:700,color:bal>0?T.bad:T.ok}}>{bal>0?'₹'+bal.toLocaleString('en-IN'):'Fully Paid'}</span></div>}
+              {(isLinkedToOld(o) || hasCancellation(o)) && (
+                <div style={{fontSize:11,marginTop:4,lineHeight:1.6,color:T.ink3}}>
+                  {isLinkedToOld(o) && <div>🔗 Old order <b style={{fontFamily:T.mono,color:T.blue}}>{o.exchangeOfNo}</b> · {_rs(orderReceived(o).credit)} adjusted</div>}
+                  {(o.exchangedTo||[]).map(x=><div key={x.no}>🔗 New order <b style={{fontFamily:T.mono,color:T.blue}}>{x.no}</b></div>)}
+                  {(o.cancelledItems||[]).length>0 && <div style={{color:T.bad}}>✕ {o.cancelledItems.length} item{o.cancelledItems.length>1?'s':''} cancelled: {o.cancelledItems.map(i=>i.name||i.code).join(', ')}</div>}
+                  {exchangeCreditLeft(o)>0 && <div style={{color:T.warn,fontWeight:700}}>{_rs(exchangeCreditLeft(o))} credit to adjust / refund</div>}
+                  {(o.rsoNo||o.nsoNo) && <div style={{fontFamily:T.mono,fontSize:10.5}}>RSO {o.rsoNo||'—'} · NSO {o.nsoNo||'—'}</div>}
+                </div>
+              )}
               {(() => {
                 const m = misForOrder(mis, o);
                 const partialPending = /partial/i.test(o.deliveryStatus||'') ? Math.max(0,(o.items||[]).length-(o.deliveryStatus?(o.deliveredItems||[]).length:0)) : 0;
@@ -14667,6 +15180,8 @@ function HistoryScreen({ctx}) {
               <span title="Order PDF" onClick={e=>{e.stopPropagation();ctx.setOrder({...BLANK_ORDER(),...normalizeLoadedOrder(o)});nav('pdf');}} style={{width:36,height:32,borderRadius:6,background:T.paper2,display:'inline-flex',alignItems:'center',justifyContent:'center',cursor:'pointer'}}>{Icon.doc(T.ink3,15)}</span>
               <span title={o.serviceFlag?'Service request':'Flag a service request'} onClick={e=>{e.stopPropagation();setServiceOrder(o);}} style={{width:36,height:32,borderRadius:6,background:o.serviceFlag?(/resolved/i.test(o.serviceStatus||'')?T.greenSoft:(T.badSoft||'#fdecec')):T.paper2,display:'inline-flex',alignItems:'center',justifyContent:'center',cursor:'pointer',fontSize:15,fontWeight:700,color:o.serviceFlag?(/resolved/i.test(o.serviceStatus||'')?T.green:T.bad):T.ink3}}>⚠</span>
               <span title="Share PDF on WhatsApp" onClick={e=>{e.stopPropagation();shareOrderPDF(o,'customer',ctx.showToast);}} style={{width:36,height:32,borderRadius:6,background:'#25d36622',display:'inline-flex',alignItems:'center',justifyContent:'center',cursor:'pointer'}}>{Icon.whatsapp('#25d366',15)}</span>
+              {o.no && o.status!=='draft' && !isCancelled(o) && <span title="Cancel one or more items of this order" onClick={e=>{e.stopPropagation();ctx.openCancelItems(o);}} style={{display:'inline-flex',alignItems:'center',height:32,padding:'0 10px',borderRadius:6,background:T.badSoft,color:T.bad,border:'1px solid #e0b7ae',fontSize:11,fontWeight:800,cursor:'pointer',whiteSpace:'nowrap'}}>✕ Cancel items</span>}
+              {o.no && hasCancellation(o) && !(o.exchangedTo||[]).length && <span title="Book or link the order taken in return" onClick={e=>{e.stopPropagation();ctx.openCancelItems(o,{link:true});}} style={{display:'inline-flex',alignItems:'center',height:32,padding:'0 10px',borderRadius:6,background:T.blueSoft,color:T.blue,border:`1px solid ${T.blueLine}`,fontSize:11,fontWeight:800,cursor:'pointer',whiteSpace:'nowrap'}}>+ New order in return</span>}
               {canGold && <span title="Mark this customer as a Golden Customer" onClick={e=>{e.stopPropagation(); if(window.confirm('Mark '+(o.customer||'this customer')+' ('+(o.phone||'')+') as a Golden Customer?')) ctx.doMarkGoldenCustomer(o);}} style={{display:'inline-flex',alignItems:'center',gap:4,height:32,padding:'0 10px',borderRadius:6,background:'linear-gradient(180deg,#f7d774,#e3b43c)',border:'1px solid #c9a227',color:'#4a3a00',fontSize:12,fontWeight:800,cursor:'pointer',whiteSpace:'nowrap'}}>⭐ Golden</span>}
               {isPendWon(o)&&<span title="Send to sales team on WhatsApp — request they place the order in Salesforce and share the SO No" onClick={e=>{e.stopPropagation();shareOrderToSalesTeam(o,ctx.showToast);}} style={{display:'inline-flex',alignItems:'center',gap:4,height:32,padding:'0 10px',borderRadius:6,background:'#0b7dc422',color:'#0b6ba8',border:'1px solid #9fd0ea',fontSize:11,fontWeight:800,letterSpacing:0.3,cursor:'pointer'}}>{Icon.whatsapp('#0b6ba8',14)}SO</span>}
             </div>
