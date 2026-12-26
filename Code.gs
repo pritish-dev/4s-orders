@@ -1826,6 +1826,10 @@ function handleOrders(p) {
   var cSvcReslv = colOf(['SERVICE RESOLVED DATE','SERVICE RESOLUTION DATE']);
   var cSvcStat  = colOf(['SERVICE STATUS','SERVICE REQUEST STATUS']);
   var cSvcRem   = colOf(['SERVICE REMARKS DATA','SERVICE REMARKS']);
+  // Cancelled items + linked (exchange) orders.
+  var cXStat = colOf(XCH_H.STATUS), cXQty = colOf(XCH_H.QTY), cXOn = colOf(XCH_H.ON);
+  var cXRem  = colOf(XCH_H.REMARK), cXRso = colOf(XCH_H.RSO), cXNso = colOf(XCH_H.NSO);
+  var cXOldN = colOf(XCH_H.OLD_NO), cXOldI = colOf(XCH_H.OLD_INT), cXCred = colOf(XCH_H.CREDIT);
 
   var lastRow = sh.getLastRow();
   var data    = lastRow >= 2 ? sh.getRange(2, 1, lastRow - 1, ncol).getValues() : [];
@@ -1960,6 +1964,14 @@ function handleOrders(p) {
           if (!raw) return [];
           try { var a = JSON.parse(raw); return Array.isArray(a) ? a : []; } catch (e) { return []; }
         })(),
+        // Cancelled items (kept apart from the live items) + the linked old order.
+        cancelledItems: [],
+        cancelRemark: sval(r, cXRem),
+        rsoNo: sval(r, cXRso),
+        nsoNo: sval(r, cXNso),
+        exchangeOfNo: sval(r, cXOldN),
+        exchangeOfInt: Number(cell(r, cXOldI)) || '',
+        exchangeCredit: Number(cell(r, cXCred)) || 0,
         amt: 0,
         items: [],
         _row: i,
@@ -2002,20 +2014,23 @@ function handleOrders(p) {
     m.amt += cAmt >= 0 ? (Number(r[cAmt]) || 0) : 0;
     m._row = i;
 
+    // A cancelled line never drives the order's own WON / delivery status.
+    var isCxl  = _isCancelledRow(r, cXStat);
     var rowWon = sval(r, cWon);
-    if (rowWon && m.wons.indexOf(rowWon) === -1) m.wons.push(rowWon);
+    if (rowWon && !isCxl && m.wons.indexOf(rowWon) === -1) m.wons.push(rowWon);
     var rowDelv = sval(r, cDelvSt);
-    if (rowDelv) m.deliveryStatus = rowDelv;
+    if (rowDelv && !isCxl) m.deliveryStatus = rowDelv;
 
     // Reconstruct this line's item (in sheet order).
-    var qty  = cIQty >= 0 ? Number(r[cIQty]) || 0 : 0;
+    var qty  = isCxl ? (Number(cell(r, cXQty)) || 0) : (cIQty >= 0 ? Number(r[cIQty]) || 0 : 0);
     var mrp  = cIMrp >= 0 ? Number(r[cIMrp]) || 0 : 0;
     var discPct = parseFloat(sval(r, cIDisc).replace('%', '')) || 0;
     if (discPct > 0 && discPct < 1) discPct = discPct * 100;   // legacy "40%" stored as 0.40
     var unitPrice = mrp * (1 - discPct / 100);   // exact — rounded only after GST is added
     var schemeStr = sval(r, cISchm);
     var otherMatch = schemeStr.match(/Other\s*:?\s*([^,]*)/i);
-    m.items.push({
+    (isCxl ? m.cancelledItems : m.items).push({
+      cancelledOn: isCxl ? dstr(r, cXOn) : undefined,
       code: sval(r, cICode),
       name: sval(r, cIName),
       cat: sval(r, cICat),
@@ -2064,7 +2079,9 @@ function handleOrders(p) {
       return m;
     });
 
-  return { ok: true, orders: orders };
+  // linkedOrders tells the app this backend can store cancelled items / linked
+  // orders; without it the app refuses to cancel (an older backend would lose them).
+  return { ok: true, orders: orders, linkedOrders: true };
 }
 
 // ─── MIS_DAILY (Godrej committed-stock feed) ─────────────────────────────────
@@ -2415,7 +2432,79 @@ var CRM_APP_COLUMNS = [
   // the gift again on reopen; the authoritative stock deduction + per-order record
   // live in the "4s Gifts" and "Gifts Given" tabs (see _commitGifts).
   ['GIFTS GIVEN', 'GIFT ITEMS', 'GIFTS'],
+  // Cancelled items / linked (exchange) orders — see XCH_H below.
+  ['ITEM STATUS'],
+  ['CANCELLED QTY'],
+  ['CANCELLED VALUE (WITH TAX)'],
+  ['CANCELLED ON'],
+  ['CANCELLATION REMARK'],
+  ['RSO NO', 'RSO NO.'],
+  ['NSO NO', 'NSO NO.'],
+  ['OLD ORDER NO (LINKED)'],
+  ['OLD ORDER INTERNAL NO (LINKED)'],
+  ['NEW ORDER NO (LINKED)'],
+  ['CREDIT ADJUSTED FROM OLD ORDER'],
 ];
+
+// ─── CANCELLED ITEMS + LINKED ORDERS ──────────────────────────────────────────
+// When a customer drops an item and orders something else instead:
+//   • the item's row STAYS on the old order, marked ITEM STATUS = CANCELLED. Its
+//     QTY and every value column are 0 (so no report counts it as a sale); the
+//     quantity / value that were cancelled sit in their own columns.
+//   • the new order carries OLD ORDER NO (LINKED) and the credit adjusted from it;
+//     the old order's NEW ORDER NO (LINKED) is kept in step by _syncLinkedOrders.
+// Cancelled rows are always written after the order's live rows.
+var XCH_H = {
+  STATUS: ['ITEM STATUS'],
+  QTY:    ['CANCELLED QTY'],
+  VALUE:  ['CANCELLED VALUE (WITH TAX)'],
+  ON:     ['CANCELLED ON'],
+  REMARK: ['CANCELLATION REMARK'],
+  RSO:    ['RSO NO', 'RSO NO.'],
+  NSO:    ['NSO NO', 'NSO NO.'],
+  OLD_NO: ['OLD ORDER NO (LINKED)'],
+  OLD_INT:['OLD ORDER INTERNAL NO (LINKED)'],
+  NEW_NO: ['NEW ORDER NO (LINKED)'],
+  CREDIT: ['CREDIT ADJUSTED FROM OLD ORDER'],
+};
+function _isCancelledRow(row, cStatus) {
+  return cStatus >= 0 && /^cancel/i.test(String(row[cStatus] || '').trim());
+}
+// Plain-text cell: the apostrophe stops Sheets turning "10/3" into a date, dropping
+// leading zeros, or reading a remark that starts with "=" as a formula.
+function _txt(v) { v = String(v == null ? '' : v).trim(); return v ? "'" + v : ''; }
+
+// Order-level link fields: [key on the order, header names].
+var XCH_ORDER_FIELDS = [
+  ['cancelRemark', XCH_H.REMARK], ['rsoNo', XCH_H.RSO], ['nsoNo', XCH_H.NSO],
+  ['exchangeOfNo', XCH_H.OLD_NO], ['exchangeOfInt', XCH_H.OLD_INT], ['exchangeCredit', XCH_H.CREDIT],
+];
+
+// Fill NEW ORDER NO (LINKED) on every old order from the links the new orders carry.
+// Only cells that are out of date are written, so an unlinked or deleted new order
+// also disappears from its old order.
+function _syncLinkedOrders(sh) {
+  var C = _crmCols(sh), colOf = C.colOf;
+  var cNo = colOf(CRM_H.ORDER_NO), cInt = colOf(CRM_H.INT_NO);
+  var cOldNo = colOf(XCH_H.OLD_NO), cOldInt = colOf(XCH_H.OLD_INT), cNew = colOf(XCH_H.NEW_NO);
+  var n = sh.getLastRow() - 1;
+  if (n < 1 || cNo < 0 || cOldNo < 0 || cNew < 0) return;
+  function col(ci) { return ci < 0 ? null : sh.getRange(2, ci + 1, n, 1).getValues(); }
+  function at(a, i) { return a ? String(a[i][0] || '').trim() : ''; }
+  var no = col(cNo), intNo = col(cInt), oldNo = col(cOldNo), oldInt = col(cOldInt), cur = col(cNew);
+  var links = {};   // 'i:<internal>' or 'n:<order no>' → [new order nos]
+  for (var i = 0; i < n; i++) {
+    var key = Number(at(oldInt, i)) ? 'i:' + Number(at(oldInt, i)) : (at(oldNo, i) ? 'n:' + at(oldNo, i) : '');
+    if (!key || !at(no, i)) continue;
+    if (!links[key]) links[key] = [];
+    if (links[key].indexOf(at(no, i)) < 0) links[key].push(at(no, i));
+  }
+  for (var j = 0; j < n; j++) {
+    var mine = (links['i:' + Number(at(intNo, j))] || []).concat(links['n:' + at(no, j)] || []);
+    var want = mine.join(', ');
+    if (want !== at(cur, j)) sh.getRange(j + 2, cNew + 1).setValue(_txt(want));
+  }
+}
 
 // Appends any missing CRM columns (by header name) to the end of the header row
 // so every app field has a home. Returns the list of column names that were added.
@@ -2432,6 +2521,9 @@ function _ensureCrmColumns(sh) {
     if (!exists) { toAdd.push(group[0]); have[_crmKey(group[0])] = true; }
   }
   if (toAdd.length) {
+    // The grid itself may be too narrow for the new columns — widen it first.
+    var need = header.length + toAdd.length - sh.getMaxColumns();
+    if (need > 0) sh.insertColumnsAfter(sh.getMaxColumns(), need);
     sh.getRange(1, header.length + 1, 1, toAdd.length).setValues([toAdd]);
     try { sh.getRange(1, 1, 1, header.length + toAdd.length).setFontWeight('bold'); } catch (e) {}
   }
@@ -2494,7 +2586,9 @@ function handleSaveOrder(o) {
     // only new bookings): it compares the lockers on the order now with what the
     // "Home Lockers Sold" log already holds for it and applies only the difference,
     // so an edit that adds / removes / changes a locker is reflected exactly once.
-    try { _syncHomeLockers(o, res.orderNo, res.internalNo); } catch (e) {}
+    // A fully cancelled order holds no lockers, so they all go back into stock.
+    try { _syncHomeLockers(o, res.orderNo, res.internalNo, /^cancel/i.test(String(o.deliveryStatus || '')) ? [] : undefined); } catch (e) {}
+    try { _syncLinkedOrders(_openCRMSheet()); } catch (e) {}
     // Audit: CREATE for a brand-new booking, EDIT when it already had an order no.
     var who = o.byName || o.by || o.salesExec || '';
     var act = (o.no || o.internalNo) ? 'EDIT_ORDER' : 'CREATE_ORDER';
@@ -3032,6 +3126,10 @@ function _writeOrderToCRM(o) {
   var header = C.header;
   var ncol   = header.length;
   if (ncol < 1) return { ok: false, error: 'CRM sheet has no header row.' };
+  // Without its column a cancelled item would come back as a live one — refuse instead.
+  if (Array.isArray(o.cancelledItems) && o.cancelledItems.length && colOf(XCH_H.STATUS) < 0) {
+    return { ok: false, error: 'Could not add the "ITEM STATUS" column to the CRM sheet, so the cancelled item was not saved.' };
+  }
 
   var cOrderNo = colOf(CRM_H.ORDER_NO);
   var cPhone   = colOf(CRM_H.PHONE);
@@ -3088,6 +3186,22 @@ function _writeOrderToCRM(o) {
     if (cOrderNo >= 0) matchedOrderNo = String(data[matchRows[0]][cOrderNo] || '').trim();
     if (cIntNo   >= 0) matchedInt     = Number(data[matchRows[0]][cIntNo]) || 0;
     if (cRcpt    >= 0) matchedReceipt = String(data[matchRows[0]][cRcpt] || '').trim();
+  }
+  // A save that doesn't carry the cancelled items / link fields (an app that hasn't
+  // updated yet, or an order queued offline) must not wipe what is on the sheet.
+  var keepCancelled = [];
+  if (matchRows.length) {
+    if (o.cancelledItems === undefined) {
+      var cStat = colOf(XCH_H.STATUS);
+      keepCancelled = matchRows.map(function (x) { return data[x]; }).filter(function (row) { return _isCancelledRow(row, cStat); });
+      // Written back as text, so "0012" or "10/3" is not turned into a number / date.
+      var textCols = [CRM_H.ORDER_NO, XCH_H.REMARK, XCH_H.RSO, XCH_H.NSO, XCH_H.OLD_NO, XCH_H.NEW_NO].map(colOf);
+      keepCancelled.forEach(function (row) { textCols.forEach(function (ci) { if (ci >= 0) row[ci] = _txt(row[ci]); }); });
+    }
+    XCH_ORDER_FIELDS.forEach(function (f) {
+      var ci = colOf(f[1]);
+      if (o[f[0]] === undefined && ci >= 0) o[f[0]] = data[matchRows[0]][ci];
+    });
   }
   var internalNo = incomingInt || matchedInt || 0;
   if (!internalNo) {
@@ -3170,6 +3284,7 @@ function _writeOrderToCRM(o) {
     var existingSl = cSl >= 0 ? Number(data[sortedIdx[0]][cSl]) : 0;
     var slBase = (existingSl && !isNaN(existingSl)) ? existingSl : (firstSheetRow - 1);
     var built = _buildOrderRows(o, header, colOf, orderNo, internalNo, orderDateStr, wonToWrite, slBase);
+    if (built.length) built = built.concat(keepCancelled);
 
     if (!built.length) {
       // Order now has no items — remove its rows (bottom-up) so nothing stale remains.
@@ -3198,6 +3313,7 @@ function _writeOrderToCRM(o) {
   }
 
   var built = _buildOrderRows(o, header, colOf, orderNo, internalNo, orderDateStr, wonToWrite, sh.getLastRow());
+  if (built.length) built = built.concat(keepCancelled);
   if (!built.length) return { ok: true, orderNo: orderNo, internalNo: internalNo, orderFormReceiptNo: o.orderFormReceiptNo || '', rows: 0, isNew: !isExisting, orderDate: orderDateStr, orderTime: orderTimeStr };
   var appendAt = sh.getLastRow() + 1;
   sh.getRange(appendAt, 1, built.length, ncol).setValues(built);
@@ -3211,8 +3327,10 @@ function _roundRs(n) { return Math.round(Math.round((Number(n) || 0) * 100) / 10
 
 // Builds the per-item rows for one order (values matched to columns by header).
 function _buildOrderRows(o, header, colOf, orderNo, internalNo, orderDateStr, won, slBaseRow) {
-  var items = o.items || [];
-  if (!items.length) return [];
+  var live = o.items || [];
+  if (!live.length) return [];
+  var cancelled = Array.isArray(o.cancelledItems) ? o.cancelledItems : [];
+  var items = live.concat(cancelled);   // cancelled lines always follow the live ones
   var orderDiscPct = Math.max(0, parseFloat(o.orderDiscount) || 0) / 100;
   var out = [];
 
@@ -3412,6 +3530,35 @@ function _buildOrderRows(o, header, colOf, orderNo, internalNo, orderDateStr, wo
     put(['SERVICE RESOLVED DATE','SERVICE RESOLUTION DATE'], o.serviceResolvedDate || '');
     put(['SERVICE STATUS','SERVICE REQUEST STATUS'], o.serviceStatus || '');
     put(['SERVICE HAPPY CODE','SERVICE RESOLUTION HAPPY CODE'], o.serviceHappyCode || '');
+    // Dated service remarks and the partial-delivery list, so re-saving an order
+    // (which cancelling an item does) doesn't wipe them.
+    if (Array.isArray(o.serviceRemarks) && o.serviceRemarks.length)
+      put(['SERVICE REMARKS DATA','SERVICE REMARKS'], JSON.stringify(o.serviceRemarks));
+    if (/partial/i.test(String(o.deliveryStatus || '')) && Array.isArray(o.deliveredItems) && o.deliveredItems.length)
+      put(['DELIVERED ITEMS DATA','DELIVERED ITEMS'], JSON.stringify(o.deliveredItems));
+
+    // Linked (exchange) order details — order-level.
+    put(XCH_H.REMARK, _txt(o.cancelRemark));
+    put(XCH_H.RSO, _txt(o.rsoNo));
+    put(XCH_H.NSO, _txt(o.nsoNo));
+    put(XCH_H.OLD_NO, _txt(o.exchangeOfNo));
+    put(XCH_H.OLD_INT, Number(o.exchangeOfInt) || '');
+    if (i === 0) put(XCH_H.CREDIT, Number(o.exchangeOfNo || o.exchangeOfInt ? o.exchangeCredit : 0) || '');
+
+    // A cancelled line: keep what it was, but zero every sales figure.
+    if (i >= live.length) {
+      put(XCH_H.STATUS, 'CANCELLED');
+      put(XCH_H.QTY, qty);
+      put(XCH_H.VALUE, _roundRs(lineNetX * 1.18));
+      put(XCH_H.ON, it.cancelledOn || '');
+      put(['QTY'], 0);
+      put(['GROSS ORDER VALUE(MRP)'], 0);
+      put(CRM_H.AMOUNT, 0);
+      put(['DISCOUNT GIVEN'], 0);
+      put(['CROSS CHECK GROSS AMT (Order Value Without Tax)', 'CROSS CHECK GROSS AMT'], 0);
+      put(['DELIVERY REMARKS(DELIVERED/PENDING)', 'DELIVERY REMARKS'], 'Cancelled');
+      put(['DELIVERY STATUS'], 'Cancelled');
+    }
 
     out.push(row);
   }
@@ -3429,8 +3576,9 @@ function _buildOrderRows(o, header, colOf, orderNo, internalNo, orderDateStr, wo
     var sum = 0;
     for (var s = 0; s < out.length; s++) sum += Number(out[s][cAmtR]) || 0;
     var diff = want - sum;
-    if (diff !== 0 && Math.abs(diff) <= 2 * out.length + 2) {
-      out[out.length - 1][cAmtR] = (Number(out[out.length - 1][cAmtR]) || 0) + diff;
+    if (diff !== 0 && Math.abs(diff) <= 2 * live.length + 2) {
+      var lastLive = out[live.length - 1];   // never a cancelled line
+      lastLive[cAmtR] = (Number(lastLive[cAmtR]) || 0) + diff;
     }
   }
 
@@ -3488,6 +3636,7 @@ function handleUpdateWON(body) {
   var cOrderNo = colOf(CRM_H.ORDER_NO);
   var cIntNo   = colOf(CRM_H.INT_NO);
   var cWon     = colOf(CRM_H.WON);
+  var cXStat   = colOf(XCH_H.STATUS);   // cancelled lines keep the WON they had
   if (cWon < 0) return { ok: false, error: 'No "Godrej SO No" (WON) column found in the CRM sheet.' };
 
   var lastRow = sh.getLastRow();
@@ -3499,7 +3648,7 @@ function handleUpdateWON(body) {
   for (var i = 0; i < data.length; i++) {
     var matchOrder = cOrderNo >= 0 && orderNo    && String(data[i][cOrderNo] || '').trim() === orderNo;
     var matchInt   = cIntNo   >= 0 && internalNo && Number(data[i][cIntNo]) === internalNo;
-    if (matchOrder || matchInt) matchRows.push(i);
+    if ((matchOrder || matchInt) && !_isCancelledRow(data[i], cXStat)) matchRows.push(i);
   }
   if (!matchRows.length) return { ok: false, error: 'Order not found: ' + orderNo };
 
@@ -3565,6 +3714,7 @@ function handleUpdateDelivery(body) {
   var cHappyDt = colOf(['HAPPY CODE DATE', 'INSTALLATION HAPPY CODE DATE']);
   // Per-item delivery warehouse — used to detect a pure-4S order below.
   var cIWh     = colOf(['WAREHOUSE', 'DELIVERY WAREHOUSE', 'ITEM WAREHOUSE']);
+  var cXStat   = colOf(XCH_H.STATUS);   // cancelled lines stay "Cancelled"
   // Order type (B2C / B2B) — a B2B order skips the Happy Code, like a pure-4S order.
   var cOrdType = colOf(['ORDER TYPE', 'B2C/B2B', 'ORDER CATEGORY']);
   var _tzD = (function(){ try { return sh.getParent().getSpreadsheetTimeZone() || Session.getScriptTimeZone(); } catch (e) { return Session.getScriptTimeZone(); } })();
@@ -3586,7 +3736,7 @@ function handleUpdateDelivery(body) {
     for (var q = 0; q < data.length; q++) {
       var qO = cOrderNo >= 0 && orderNo    && String(data[q][cOrderNo] || '').trim() === orderNo;
       var qI = cIntNo   >= 0 && internalNo && Number(data[q][cIntNo]) === internalNo;
-      if (!(qO || qI)) continue;
+      if (!(qO || qI) || _isCancelledRow(data[q], cXStat)) continue;
       fourSLines++;
       if (!(cIWh >= 0 && _isFourS(data[q][cIWh]))) allFourS = false;
       if (cOrdType >= 0 && String(data[q][cOrdType] || '').trim().toUpperCase() === 'B2B') isB2BOrder = true;
@@ -3613,7 +3763,7 @@ function handleUpdateDelivery(body) {
   for (var i = 0; i < data.length; i++) {
     var matchOrder = cOrderNo >= 0 && orderNo    && String(data[i][cOrderNo] || '').trim() === orderNo;
     var matchInt   = cIntNo   >= 0 && internalNo && Number(data[i][cIntNo]) === internalNo;
-    if (matchOrder || matchInt) {
+    if ((matchOrder || matchInt) && !_isCancelledRow(data[i], cXStat)) {
       sh.getRange(i + 2, cDeliv + 1).setValue(status);
       // Store the delivered-items list on partial delivery; clear it otherwise.
       if (cDelItems >= 0) sh.getRange(i + 2, cDelItems + 1).setValue(isPartial ? deliveredJson : '');
@@ -4170,6 +4320,7 @@ function handleDeleteOrder(body) {
 
   // Put any home lockers this order had taken back into stock.
   try { _syncHomeLockers({}, orderNo, internalNo, []); } catch (e) {}
+  try { _syncLinkedOrders(sh); } catch (e) {}
 
   _appendLog(by, orderNo, 'DELETE_ORDER', 'Deleted ' + rows.length + ' row(s)');
   return { ok: true, rows: rows.length };
