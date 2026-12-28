@@ -3837,8 +3837,19 @@ function openEmployeeBirthdayWA(emp, senderName){
   try { window.open(url, '_blank'); } catch(e) {}
 }
 
-function buildNotifications(orders, mis, user, employees) {
+function buildNotifications(orders, mis, user, employees, leads) {
   const out = [];
+  // Lead follow-ups due today, for the salesperson who owns the lead.
+  const today = _todayISO();
+  leadFollowupsDueToday(leads, leadsPersonFor(user, Object.keys(leads||{})), orders).forEach(({lead:l, plan}) => {
+    out.push({
+      id: 'leadfollow|' + (l.slNo||'') + '|' + (l.contact||l.customer||'') + '|' + plan.current.stage + '|' + today,
+      kind: 'leadfollow', tone: 'bad', orderNo: '', order: null,
+      title: '📞 ' + LEAD_FOLLOWUP_NAMES[plan.current.stage-1] + ' follow-up due today',
+      body: (l.customer || 'Lead') + (l.product ? ' · ' + l.product : '') + (l.contact ? ' · ' + l.contact : '') + ' · update it in Leads today, or it is marked missed',
+      sortDate: today,
+    });
+  });
   (orders || []).forEach(o => {
     const m = misForOrder(mis, o);
     // 0) A brand-new order was just placed → celebrate it for the WHOLE team,
@@ -3942,7 +3953,7 @@ function buildNotifications(orders, mis, user, employees) {
     });
   });
   // Overdue first, then follow-ups, then soonest; committed notices interleave by date.
-  const rank = { empbday: -3, neworder: -2, occasion: -1, overdue: 0, followup: 1, soon: 2, mis: 3 };
+  const rank = { leadfollow: -4, empbday: -3, neworder: -2, occasion: -1, overdue: 0, followup: 1, soon: 2, mis: 3 };
   out.sort((a, b) => (rank[a.kind] - rank[b.kind]) || String(a.sortDate).localeCompare(String(b.sortDate)));
   return out;
 }
@@ -4182,6 +4193,7 @@ function App() {
       loadMis({ silent: true });
       loadOrders();
       loadOffersSent();
+      loadLeads({ silent: true });
       loadGoldenCustomers({ silent: true });
       loadEmployees({ silent: true });
       loadChangeRequests();
@@ -4594,6 +4606,19 @@ function App() {
       const res = await apiPost({ action:'resetLead', by:user?.username||user?.name||'', ...entry });
       if (res && res.ok) { await loadLeads({silent:true}); showToast('Lead reset ✓ — 30 days start again today'); return true; }
       showToast((res && res.error) || 'Could not reset lead','bad'); return false;
+    } catch(e) { showToast(e.message,'bad'); return false; }
+  }
+
+  // Record a follow-up on a lead. The backend decides whether the stage is still open.
+  async function doAddLeadFollowup(entry) {
+    try {
+      const res = await apiPost({ action:'addLeadFollowup', by:user?.username||user?.name||'', ...entry });
+      if (res && res.ok) {
+        await loadLeads({silent:true});
+        if (res.shotError) showToast('Follow-up saved, but: '+res.shotError,'warn'); else showToast('Follow-up saved ✓');
+        return true;
+      }
+      showToast((res && res.error) || 'Could not save the follow-up','bad'); return false;
     } catch(e) { showToast(e.message,'bad'); return false; }
   }
 
@@ -5041,14 +5066,14 @@ function App() {
   }
 
   // ── Notification feed (MIS committed + delivery deadlines) ────────────────
-  const notifications = React.useMemo(() => buildNotifications(orders, mis, user, employees), [orders, mis, user, employees]);
+  const notifications = React.useMemo(() => buildNotifications(orders, mis, user, employees, leads), [orders, mis, user, employees, leads]);
   const [seenNotifs, setSeenNotifs] = useState(() => { try { return JSON.parse(localStorage.getItem('4s_notif_seen')||'[]'); } catch { return []; } });
   const unreadCount = notifications.filter(n => !seenNotifs.includes(n.id)).length;
   const markNotifsSeen = useCallback(() => {
-    const ids = buildNotifications(orders, mis, user, employees).map(n => n.id);
+    const ids = buildNotifications(orders, mis, user, employees, leads).map(n => n.id);
     setSeenNotifs(ids);
     localStorage.setItem('4s_notif_seen', JSON.stringify(ids));
-  }, [orders, mis, user, employees]);
+  }, [orders, mis, user, employees, leads]);
 
   // Ring the bell when the unread count goes up (a genuinely new alert). The
   // initial value is skipped so it doesn't chime just for pre-existing alerts.
@@ -5149,7 +5174,7 @@ function App() {
     mis, misSyncedAt, misUpdateUrl, misLoading, misDiag, loadMis, notifications, unreadCount, markNotifsSeen,
     league, leagueLoading, loadLeague, doSaveLeagueScore, doSaveLeagueConfig,
     monthTargets, loadMonthlyTargets, doSettleTargetWeeks, doSettleDisciplineWeeks, doSaveLeagueSnapshots,
-    leads, leadsLoading, loadLeads, doAddLead, doEditLead, doDeleteLead, doResetLead,
+    leads, leadsLoading, loadLeads, doAddLead, doEditLead, doDeleteLead, doResetLead, doAddLeadFollowup,
     gmbPhones, ldmPhones, contactTagsLoading, loadContactTags,
     offersSent, loadOffersSent, doMarkOfferSent, doResetOffersSent,
     goldenList, goldenCustomers, goldenLoading, loadGoldenCustomers, doMarkGoldenCustomer,
@@ -5351,7 +5376,7 @@ const LEAGUE_TEAMS = [
 // any of these from the app (the "Points system" editor); the overrides are kept
 // in the backend and merged over these defaults by leaguePts().
 const LEAGUE_PTS = { salesConv:1, review:1, happyCalling:1, teleConv:4, teleConvReview:6, leadBooked:1, leadCompleted:5, followupMissed:-1, timingPenalty:-1, dressCode:-1, targetWeek:5,
-  overdueDelivery:-1, pendingWon:-1, misOpen:-1, leadLost:-5 };
+  overdueDelivery:-1, pendingWon:-1, misOpen:-1, leadLost:-5, leadFollowup:-2 };
 // Weekly sales-target points are settled automatically from this week onward.
 const TARGET_WEEKS_FROM = '2026-11-01';
 // One player's weekly target result for league week `w` of a month with `dim`
@@ -5568,7 +5593,7 @@ function leagueSnapOfWeek(std, win, bill){
       if(keys.length) billKeys[p.name] = keys;
       const tg = p.auto.tgt;
       return { name:p.name, captain:!!p.captain,
-        auto: { ...pick(p.auto, ['orderCount','basic','happyCalls','leadConv','leadDone','leadLost','completed','bill','billTarget']),
+        auto: { ...pick(p.auto, ['orderCount','basic','happyCalls','leadConv','leadDone','leadLost','leadFollowMiss','completed','bill','billTarget']),
                 billPct: p.auto.billPct==null ? null : p.auto.billPct,
                 tgt: tg ? { monthly:!!tg.monthly, target:r1(tg.target), achieved:r1(tg.achieved), met:!!tg.met, unverified:!!tg.unverified } : null },
         man: pick(p.man, Object.keys(p.man||{})),
@@ -5599,6 +5624,11 @@ function leagueWeekFromSnap(snap, league, teams, win, leadMap){
       if(auto.leadLost===undefined){
         auto.leadLost = ((leadMap&&leadMap[rp.match]&&leadMap[rp.match].lost)||[]).filter(x=>x>=win.startISO && x<=win.endISO).length;
         lostPts = auto.leadLost*(-Math.abs(Number(PTS.leadLost)||0));
+      }
+      // Same for a week frozen by an app version that didn't know the lead follow-ups.
+      if(auto.leadFollowMiss===undefined){
+        auto.leadFollowMiss = ((leadMap&&leadMap[rp.match]&&leadMap[rp.match].fuMissed)||[]).filter(x=>x>=win.startISO && x<=win.endISO).length;
+        lostPts += auto.leadFollowMiss*(-Math.abs(Number(PTS.leadFollowup)||0));
       }
       const pts = (Number(sp.base)||0) + tgtPts + disc.pts + lostPts;
       return { ...rp, auto, man:{ ...(sp.man||{}) }, pts, targetWeekPts:tgtPts, tgtRaw:sp.tgtRaw, discRaw:sp.discRaw, disc };
@@ -5670,13 +5700,14 @@ const LEAGUE_PTS_EDITABLE = [
   { key:'salesConv',      label:'Sales conversion',          hint:'auto · per order booked (excl. B2B)' },
   { key:'review',         label:'Review',                    hint:'manual' },
   { key:'happyCalling',   label:'Happy calling',             hint:'auto · order with a Happy Code' },
-  { key:'followupMissed', label:'Missed follow-up',          hint:'manual · penalty' },
+  { key:'followupMissed', label:'Missed follow-up (orders)', hint:'manual · penalty' },
   { key:'timingPenalty',  label:'Timing',                    hint:'manual · penalty' },
   { key:'dressCode',      label:'Dress code',                hint:'manual · penalty' },
   { key:'targetWeek',     label:'Weekly bill sales target (+)', hint:'auto · weeks 1–4: + if monthly target ÷ 4 met in the week · week 5 only: + if 100% of the monthly target is met · no minus' },
   { key:'overdueDelivery',label:'Overdue delivery',          hint:'auto · per order, every week · penalty' },
   { key:'pendingWon',     label:'Pending WON > 24 h',        hint:'auto · per order, every week · penalty' },
   { key:'leadLost',       label:'Lead lost (not converted in 30 days)', hint:'auto · per lead added from 1 Dec 2026 not converted within 30 days of adding / reset, in the week it goes Lost · penalty' },
+  { key:'leadFollowup',   label:'Lead follow-up missed',     hint:'auto · from 1 Jan 2027 · per follow-up of a lead not updated by its due date · penalty' },
   { key:'misOpen',        label:'MIS committed, not closed', hint:'auto · per order not delivered / not fully paid, every week · penalty' },
 ];
 // ── Weekly order-discipline deductions ─────────────────────────────────────
@@ -5773,9 +5804,10 @@ function _normPhone(v){ const d=String(v||'').replace(/\D/g,''); return d.length
 // lead goes Lost. Leads added before 1 Dec (e.g. added 10 Nov, Lost 11 Dec) are
 // marked Lost with no deduction — even if reset and Lost again. A Lost lead can be reset (Leads
 // screen) within LEAD_RESET_GRACE_DAYS days, which restarts its 30-day clock;
-// left Lost longer, it is removed from the register view (any deduction stays).
+// left Lost longer, it stays Lost for good (`expired`) — it is never removed, an
+// order booked after that doesn't convert it, and only an admin can still reset it.
 // Leads that were already Lost when the rule went live (LEAD_LOST_MARK_FROM) get
-// their 7-day reset window from that date, so they don't vanish at once. Reset
+// their 7-day reset window from that date. Reset
 // dates live in the RESETS column of the salesperson's leads tab. Mirrors
 // handleResetLead in the backend.
 const LEAD_RULE_FROM = '2026-12-01';       // only leads added on/after this date cost points when Lost
@@ -5788,21 +5820,23 @@ function _isoDaysBetween(a, b){ // b − a, in whole days
   return Math.round((db-da)/86400000);
 }
 // Map(last-10-digit phone → sorted booking ISO dates) of one salesperson's orders
-// (drafts and cancelled orders don't convert a lead).
+// (drafts and cancelled orders don't convert a lead). `.all` is the same with the
+// cancelled orders included — see leadFollowupPlan.
 function _leadOrderDates(orders, personKey){
-  const key=String(personKey||'').trim().toLowerCase(); const m=new Map();
+  const key=String(personKey||'').trim().toLowerCase(); const m=new Map(); m.all=new Map();
   if(!key) return m;
+  const put=(map,ph,iso)=>{ if(!map.has(ph)) map.set(ph,[]); map.get(ph).push(iso); };
   (orders||[]).forEach(o=>{
-    if(!o || o.status==='draft' || isCancelled(o)) return;
+    if(!o || o.status==='draft') return;
     if(!String(o.salesExec||'').toLowerCase().includes(key)) return;
     const ph=_normPhone(o.phone), iso=_toISO(o.date);
-    if(ph && ph.length>=10 && iso){ if(!m.has(ph)) m.set(ph,[]); m.get(ph).push(iso); }
+    if(ph && ph.length>=10 && iso){ put(m.all,ph,iso); if(!isCancelled(o)) put(m,ph,iso); }
   });
-  m.forEach(a=>a.sort());
+  m.forEach(a=>a.sort()); m.all.forEach(a=>a.sort());
   return m;
 }
 // The state of one lead under the 30-day rule:
-//   { tracked, penalised, status:'converted'|'open'|'lost'|'removed', convISO,
+//   { tracked, penalised, status:'converted'|'open'|'lost', expired (lost), convISO,
 //     deadline, daysLeft (open), lostOn, resetBy, daysToReset (lost),
 //     lostCount, lost:[lostOn…] }
 // `lostCount` is how many times the lead went Lost (a reset lead can go Lost
@@ -5837,40 +5871,198 @@ function leadLifecycle(l, phoneDates, today){
     const lostOn = _isoAddDays(deadline, 1);
     lostCount++; if(penalised) lost.push(lostOn);
     const resetBy = _isoAddDays(lostOn>LEAD_LOST_MARK_FROM ? lostOn : LEAD_LOST_MARK_FROM, LEAD_RESET_GRACE_DAYS);
-    // Booked while Lost (before removal / the next reset): converted, but the −5 stays.
+    // Booked while Lost (within the reset window): converted, but the −5 stays.
     const gapEnd = next && _isoAddDays(next,-1)<resetBy ? _isoAddDays(next,-1) : resetBy;
     const cg = firstIn(lostOn, gapEnd);
     if(cg) return R({ status:'converted', convISO:cg });
     if(next){ S = next; ri++; continue; }
-    if(today>resetBy) return R({ status:'removed', lostOn, resetBy });
-    return R({ status:'lost', lostOn, resetBy, daysToReset:_isoDaysBetween(today, resetBy) });
+    return R({ status:'lost', expired:today>resetBy, lostOn, resetBy, daysToReset:_isoDaysBetween(today, resetBy) });
   }
   return R({ status:'open' });
 }
 // Build { salesperson-match-key → Map(last-10-digit contact → [{after, until}]) }
 // from the leads register, so an order can be recognised as a converted lead for
 // that player — but ONLY when the order was booked on a later day than the lead
-// was added (`after`), and, for a lead removed under the 30-day rule, no later
-// than its removal (`until`). Each Map also carries `.lost` — every date one of
-// the player's leads went Lost (−5 each in the league week of that date).
+// was added (`after`), and, for a lead that stays Lost under the 30-day rule, no
+// later than its reset window (`until`). `conv` is the date the lead converted and
+// `missed` whether it has a missed follow-up (then it earns no conversion points).
+// Each Map also carries `.lost` — every date one of the player's leads went Lost
+// (−5 each in the league week of that date) — and `.fuMissed`, the dates on which a
+// missed lead follow-up is charged (−2 each).
 function leadContactMap(leads, orders){
   const map = {};
   const today = _todayISO();
   Object.keys(leads||{}).forEach(person=>{
     const key = String(person||'').trim().toLowerCase();
-    const m = new Map(); m.lost = [];
+    const m = new Map(); m.lost = []; m.fuMissed = [];
     const phoneDates = _leadOrderDates(orders, key);
     (leads[person]||[]).forEach(l=>{
       const lc = leadLifecycle(l, phoneDates, today);
       lc.lost.forEach(x=>m.lost.push(x));
-      const p=_normPhone(l&&l.contact); if(!(p&&p.length>=10)) return;
-      const w = { after:String((l&&l.date)||'').slice(0,10), until: lc.status==='removed' ? lc.resetBy : null };
+      const p=_normPhone(l&&l.contact);
+      const fu = leadFollowupPlan(l, phoneDates.all.get(p), today);
+      fu.charged.forEach(x=>m.fuMissed.push(x));
+      if(!(p&&p.length>=10)) return;
+      const w = { after:String((l&&l.date)||'').slice(0,10), until: (lc.status==='lost' && lc.expired) ? lc.resetBy : null,
+                  conv: lc.convISO||null, missed: fu.missed.length>0 };
       if(!m.has(p)) m.set(p,[]);
       m.get(p).push(w);
     });
-    if (m.size || m.lost.length) map[key] = m;
+    if (m.size || m.lost.length || m.fuMissed.length) map[key] = m;
   });
   return map;
+}
+// Does an order booked on `iso` earn conversion points, given the leads recorded for
+// its phone (leadContactMap)? It must match a lead added on an earlier day, and none
+// of the leads it converts may have a missed follow-up. The leads it converts are
+// those still open when it was booked — so adding the customer again as a fresh lead
+// doesn't clear a miss — or, for a further order after the conversion, the latest one.
+function leadOrderEarns(ws, iso){
+  const hit = (ws||[]).filter(w=>(!w.after || iso>w.after) && (!w.until || iso<=w.until));
+  if(!hit.length) return false;
+  let rel = hit.filter(w=>!w.conv || w.conv>=iso);
+  if(!rel.length) rel = [hit.reduce((a,b)=>String(b.after||'')>String(a.after||'')?b:a)];
+  return !rel.some(w=>w.missed);
+}
+// ── Lead follow-ups ──────────────────────────────────────────────────────────
+// Every lead added on/after LEAD_FOLLOWUP_FROM gets four follow-up dates at once:
+// 1st within 3 days of adding it, 2nd within 7 days of the 1st, 3rd within 10 days
+// of the 2nd, 4th within 10 days of the 3rd. The later dates count from the day the
+// previous follow-up was done (or, if it was missed, from its due date). A due date
+// that passes without an update is missed for good, unless the customer had already
+// booked by then. Each miss costs PTS.leadFollowup (−2) in the league week of the
+// day after the due date, from LEAD_FOLLOWUP_PENALTY_FROM, and a lead with any
+// missed follow-up earns no conversion points. Mirrors _leadFollowupStages() in
+// the backend, which alone decides whether an update is accepted.
+const LEAD_FOLLOWUP_FROM = '2026-12-28';
+const LEAD_FOLLOWUP_PENALTY_FROM = '2027-01-01';
+const LEAD_FOLLOWUP_GAPS = [3, 7, 10, 10];
+const LEAD_FOLLOWUP_MAX_SHOTS = 3;
+const LEAD_FOLLOWUP_NAMES = ['1st','2nd','3rd','4th'];
+// Returns { tracked, stages:[{stage, due, status, rec}], extras:[rec], current, dueToday,
+//           missed:[due…], charged:[day after due…] }.
+// status: 'done' | 'missed' | 'open' (the one to do now) | 'upcoming' | 'notneeded'.
+// `bookings` is the lead phone's booking dates INCLUDING cancelled orders: once the
+// customer has booked (even on the day the lead was added) no follow-up is owed, and
+// a later cancellation must not turn the past dates into misses.
+function leadFollowupPlan(l, bookings, today){
+  today = today || _todayISO();
+  const recs = Array.isArray(l&&l.followups) ? l.followups : [];
+  const d = String((l&&l.date)||'').slice(0,10);
+  const tracked = /^\d{4}-\d{2}-\d{2}$/.test(d) && d>=LEAD_FOLLOWUP_FROM;
+  const out = { tracked, stages:[], extras:recs.filter(r=>Number(r.stage)>LEAD_FOLLOWUP_GAPS.length), current:null, dueToday:false, missed:[], charged:[] };
+  if(!tracked) return out;
+  const booked = (bookings||[]).find(x=>x>=d) || null;
+  const asOf = booked && booked<today ? booked : today;
+  let prev = d;
+  LEAD_FOLLOWUP_GAPS.forEach((gap,i)=>{
+    const due = _isoAddDays(prev, gap);
+    const rec = recs.find(r=>Number(r.stage)===i+1) || null;
+    let status;
+    if(rec) status = 'done';
+    else if(asOf>due){ status = 'missed'; out.missed.push(due); const c=_isoAddDays(due,1); if(c>=LEAD_FOLLOWUP_PENALTY_FROM) out.charged.push(c); }
+    else if(booked) status = 'notneeded';
+    else if(!out.current) status = 'open';
+    else status = 'upcoming';
+    const st = { stage:i+1, due, status, rec };
+    if(status==='open'){ out.current = st; out.dueToday = due===today; }
+    out.stages.push(st);
+    prev = rec ? String(rec.date||due) : due;
+  });
+  return out;
+}
+// The follow-ups of one register that are due today.
+function leadFollowupsDueToday(leads, person, orders){
+  const list=(leads&&leads[person])||[]; if(!person || !list.length) return [];
+  const pd=_leadOrderDates(orders, person), today=_todayISO();
+  return list.map(l=>({ lead:l, plan:leadFollowupPlan(l, pd.all.get(_normPhone(l.contact)), today) })).filter(x=>x.plan.dueToday);
+}
+
+// ── Follow-up messages ──
+// What came out of a follow-up. `re` also finds the same point in free-text remarks.
+const LEAD_OUTCOMES = [
+  { key:'notinterested', label:'Not interested',         re:/not interested|no longer (need|interested|looking)|already (bought|purchased)|bought (from|else)|dropped the plan|cancel(led)? the plan/i },
+  { key:'noanswer',      label:'No answer',              re:/no answer|not (answer|pick|reachable|respond)|did ?n.?t (pick|answer|respond)|no (response|reply)|switched off|call (cut|not received)|\bdnp\b|\brnr\b/i },
+  { key:'price',         label:'Price / budget concern', re:/price|budget|costly|expensive|discount|offer|\bemi\b|cheaper|high rate|\brates?\b|finance/i },
+  { key:'compare',       label:'Comparing with others',  re:/compar|other (brand|shop|store|showroom)|competitor|local (carpenter|shop|market)|online|pepperfry|ikea|urban ladder|home ?town/i },
+  { key:'family',        label:'Discussing with family', re:/family|wife|husband|spouse|parents|mother|father|discuss/i },
+  { key:'size',          label:'Size / colour / design', re:/size|measure|dimension|colou?r|fabric|design|finish|fit in|space/i },
+  { key:'visit',         label:'Will visit showroom',    re:/visit|will come|coming (on|to|this|tomorrow)|weekend|sunday|saturday/i },
+  { key:'later',         label:'Will buy later',         re:/later|next (month|week|year)|after (some|\d+|marriage|wedding|shifting|festival)|possession|construction|under const|shifting|interior work|not now|house warming|griha/i },
+  { key:'interested',    label:'Interested',             re:/interested|liked|wants? to (buy|book|order)|ready to|positive/i },
+];
+const LEAD_MODES = ['Phone call','WhatsApp chat','Showroom visit','Home visit','Other'];
+// The latest point recorded on the lead: newest follow-up first, the chosen
+// outcome before the remarks. Returns { key, label, date } or null.
+function leadConcern(l){
+  const recs=(Array.isArray(l&&l.followups)?l.followups:[]).slice().sort((a,b)=>Number(b.stage)-Number(a.stage));
+  for(const r of recs){
+    // A plain "Interested" is refined by what the remarks add (e.g. a price question).
+    const picked=LEAD_OUTCOMES.find(o=>o.label===r.outcome);
+    const inText=LEAD_OUTCOMES.find(o=>o.re.test(String(r.remarks||'')));
+    const hit=(picked && picked.key!=='interested') ? picked : (inText || picked);
+    if(hit) return { key:hit.key, label:hit.label, date:String(r.date||'') };
+  }
+  return null;
+}
+const LEAD_PRODUCTS = [
+  [/recliner/i,                          'you can sit on the recliners and feel the back and leg support for yourself'],
+  [/sofa|couch|settee|\bl.?shape|seater/i,'you can sit on the different sofas, compare the seating comfort and choose the fabric and size that suit your living room'],
+  [/mattress/i,                          'you can lie down on the different mattresses and choose the firmness that suits you'],
+  [/wardrobe|almirah|cupboard/i,         'you can check the storage inside the wardrobes and choose the size and finish that suit your room'],
+  [/kitchen/i,                           'our team can take you through the kitchen layouts, storage units and finishes and help you plan as per your space'],
+  [/\bbeds?\b|\bcots?\b|bunk/i,          'you can see the beds in person, check the storage options and match them with side tables and a mattress'],
+  [/dining/i,                            'you can compare the dining sets by size and seating and choose what fits your family and space'],
+  [/office|chair|desk|work ?station/i,   'you can try the chairs and desks in person and choose what is comfortable for long hours of work'],
+  [/locker|safe\b/i,                     'our team can show you the home lockers and help you choose the right size and locking type'],
+  [/study|tv unit|\btv\b|shoe|book ?shel|centre table|center table/i, 'you can check the sizes and finishes in person and match them with your room'],
+];
+function _leadProductText(l){
+  const p=String((l&&l.product)||'').trim().replace(/\s+/g,' ');
+  return p && p.length<=60 ? p : (p ? 'the furniture you had asked about' : 'your furniture requirement');
+}
+// Ready-to-send WhatsApp messages for one lead: they depend on which follow-up it is
+// (stage 1–4, anything else = a later check-in), the product and the latest recorded
+// point. The first one is the recommended one. The salesperson can edit before sending.
+function leadFollowupMessages(l, stage, senderName){
+  const name=String((l&&l.customer)||'').trim()||'Sir/Madam';
+  const prod=_leadProductText(l), hi='Dear '+name+',\n\n', bye=occasionSignOff(senderName);
+  const prodLine=(LEAD_PRODUCTS.find(x=>x[0].test(String((l&&l.product)||'')))||[null,'you can see the designs, sizes and finishes in person and choose what suits your home'])[1];
+  const concern=leadConcern(l), k=concern?concern.key:'';
+  const open = {
+    1:'Thank you for your interest in interio by godrej, patia. I am following up on your enquiry for *'+prod+'*.',
+    2:'Hope you are doing well. I am following up again on your enquiry for *'+prod+'* at interio by godrej, patia.',
+    3:'Hope you are doing well. I wanted to check if you have had time to decide on *'+prod+'*.',
+    4:'Hope you are doing well. We had spoken about *'+prod+'* a few times, and I wanted to check once more if I can help you with it.',
+  }[stage] || 'Hope you are doing well. I am checking in about *'+prod+'*, which you had enquired about at interio by godrej, patia.';
+  const ask = {
+    1:'When would be a good time to talk, or to visit the showroom?',
+    2:'Is there anything you would like to know before you decide?',
+    3:'Shall I help you finalise the model and size this week?',
+    4:'Please let me know if you would like to go ahead, or if you need some more time.',
+  }[stage] || 'Please let me know if I can help.';
+  const body = {
+    price:'I understand that budget is important. Please tell me the range you have in mind, and I will suggest the models that fit it and explain the current schemes and payment options.',
+    compare:'It is good to compare before you buy. At our showroom you can check the material, finish and comfort for yourself, and I will be happy to explain the warranty and after-sales service.',
+    family:'I hope you had a chance to discuss it at home. Your family is welcome to visit the showroom with you, so that everyone can see it before you decide.',
+    size:'If you share your room measurements or a photo of the space, I will help you with the right size, colour and finish.',
+    later:'There is no hurry. If you tell me when you plan to buy, I will keep the details ready and contact you at the right time.',
+    visit:'We look forward to your visit to the showroom. Please tell me the day and time that suit you, and I will be there to help you.',
+    noanswer:'I tried to reach you but could not connect. Please tell me a convenient time to call, or simply reply here on WhatsApp.',
+    interested:'As you had liked it, I can help you with the final model, size, price and delivery details.',
+  }[k];
+  const out=[];
+  if(k==='notinterested'){
+    out.push({ key:'close', label:'Polite close', text:hi+'Thank you for your time and for considering interio by godrej, patia. I understand that you do not need *'+prod+'* at the moment. If you need any furniture in future, please feel free to message me. I will be glad to help.'+bye });
+  } else if(body){
+    // The concern text already ends in a request; only the softer ones get the question.
+    const q=(k==='compare'||k==='family'||k==='interested')?'\n\n'+ask:'';
+    out.push({ key:'concern', label:concern.label, text:hi+open+'\n\n'+body+q+bye });
+  }
+  out.push({ key:'product', label:'Product', text:hi+open+'\n\nAt our showroom '+prodLine+'.\n\n'+ask+bye });
+  if(k!=='visit') out.push({ key:'invite', label:'Showroom invite', text:hi+'I would like to invite you to visit interio by godrej, patia to see *'+prod+'*. Please tell me the day and time that suit you, and I will be there to help you.'+bye });
+  out.push({ key:'short', label:'Short', text:hi+(stage===4?'Are you still looking for *'+prod+'*? A quick reply will help me assist you better.':'Just checking in about *'+prod+'*. '+ask)+bye });
+  return { concern, list:out };
 }
 // Happy calling is NOT here: it is now awarded automatically from orders that carry
 // a Happy Code (see leagueAuto), so it is no longer entered by hand.
@@ -5946,7 +6138,7 @@ function leagueTeamsFor(league, monthKey){
 // excluded ENTIRELY (neither counted nor valued); the 4S sales channel is also
 // stripped out of the value so only the net-basic franchise sale counts.
 // `leadPhones` (optional) is a Map of the player's lead contact numbers (last 10
-// digits) → that phone's leads' [{after:add-date, until:removal date|null}]. An order whose customer phone is in that
+// digits) → that phone's leads (see leadContactMap / leadOrderEarns). An order whose customer phone is in that
 // map, booked on a LATER calendar day than the lead was added (e.g. lead added on
 // Saturday, sale on Sunday), is a converted lead and earns +6 (leadConv), credited
 // to the week the order was booked. A sale on the SAME day the lead was added, or
@@ -5973,7 +6165,7 @@ function leagueAuto(orders, matchKey, startISO, endISO, leadPhones){
     // the order was booked on a later calendar day than the lead was added. A lead
     // added and sold on the same day (or an order that predates it) earns nothing.
     let isLead=false;
-    if(leadPhones && leadPhones.size){ const ph=_normPhone(o.phone); if(ph && ph.length>=10 && leadPhones.has(ph)){ const ws=leadPhones.get(ph); if(ws.some(w=>(!w.after || iso>w.after) && (!w.until || iso<=w.until))) isLead=true; } }
+    if(leadPhones && leadPhones.size){ const ph=_normPhone(o.phone); if(ph && ph.length>=10 && leadPhones.has(ph))isLead=leadOrderEarns(leadPhones.get(ph), iso); }
     // Extra lead points once the converted order is Complete (Installation Done),
     // credited to the week it was completed (the Happy Code date), else the booking date.
     if(isLead && isOrderCompleted(o)){
@@ -6080,6 +6272,8 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
       const auto = leagueAuto(orders, pl.match, win.startISO, win.endISO, leadMap[pl.match]);
       // Leads that went Lost in this window (30-day rule) — one deduction each.
       auto.leadLost = ((leadMap[pl.match]&&leadMap[pl.match].lost)||[]).filter(x=>x>=win.startISO && x<=win.endISO).length;
+      // Lead follow-ups missed (charged the day after the due date) in this window.
+      auto.leadFollowMiss = ((leadMap[pl.match]&&leadMap[pl.match].fuMissed)||[]).filter(x=>x>=win.startISO && x<=win.endISO).length;
       const trow = billReady ? targetRowFor(bill.people, pl) : null;
       auto.bill = trow ? leagueBillOf(trow, bill, wFrom, wTo, dim) : 0;
       // % of the player's monthly bill-sales target achieved in this window.
@@ -6095,6 +6289,7 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
         + auto.leadConv*PTS.leadBooked              // per converted lead, on booking (order matched to a lead by phone)
         + auto.leadDone*PTS.leadCompleted           // extra once that converted order is Complete (Installation Done)
         + auto.leadLost*(-Math.abs(Number(PTS.leadLost)||0))   // lead not converted within 30 days → Lost
+        + auto.leadFollowMiss*(-Math.abs(Number(PTS.leadFollowup)||0))   // lead follow-up not updated by its due date
         + man.followupMissed*PTS.followupMissed
         + man.timingPenalty*PTS.timingPenalty
         + man.dressCode*PTS.dressCode
@@ -6141,7 +6336,7 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
 // closures are counted over the month (orders booked this month that are now
 // closed) — and frozen with the month once the month is closed.
 function _leagueMonthAgg(cap, weekResults, msnap){
-  const NUM_AUTO = ['orderCount','basic','happyCalls','leadConv','leadDone','leadLost','bill'];
+  const NUM_AUTO = ['orderCount','basic','happyCalls','leadConv','leadDone','leadLost','leadFollowMiss','bill'];
   const find = (r, name) => { for(const t of r.std.teams){ const p=t.players.find(x=>x.name===name); if(p) return p; } return null; };
   const built = cap.teams.map(team=>{
     const players = team.players.map(p0=>{
@@ -6238,7 +6433,7 @@ function targetRowFor(people, pl){
 function computeSOM(players, people, W, bill){
   const rows = players.map(p=>{
     const tr  = targetRowFor(people, p);
-    const neg = (Number(p.man.followupMissed)||0)+(Number(p.man.timingPenalty)||0)+(Number(p.man.dressCode)||0);
+    const neg = (Number(p.man.followupMissed)||0)+(Number(p.auto.leadFollowMiss)||0)+(Number(p.man.timingPenalty)||0)+(Number(p.man.dressCode)||0);
     const pct = (tr && tr.target>0) ? leagueBillOf(tr, bill, 1, 31, 31)/tr.target*100 : null;
     return { name:p.name, team:p.team, captain:p.captain, tr, pts:{},
       raw:{ orders:p.auto.orderCount, sales:p.auto.basic, reviews:Number(p.man.reviews)||0, negatives:neg, target:pct } };
@@ -6567,7 +6762,7 @@ function LeagueTeamCard({team, isLeader, decided, pts}) {
             <span style={{textAlign:'center',fontFamily:T.mono,fontSize:12,fontWeight:700,color:T.ink2}}>{p.auto.orderCount}</span>
             <span style={{textAlign:'center',fontFamily:T.mono,fontSize:12,fontWeight:700,color:T.ink2}}>{p.auto.happyCalls}</span>
             <span style={{textAlign:'center',fontFamily:T.mono,fontSize:12,fontWeight:700,color:T.ink2}}>{p.man.reviews}</span>
-            <span style={{textAlign:'center',fontFamily:T.mono,fontSize:12,fontWeight:800,color:p.auto.leadConv>0?T.green:T.ink2}} title={(p.auto.leadConv>0||p.auto.leadDone>0)?('+'+(p.auto.leadConv*convPts+p.auto.leadDone*convDone)+' pts from lead conversions ('+p.auto.leadDone+' installed)'):''}>{p.auto.leadConv}{p.auto.leadLost>0&&<span title={p.auto.leadLost+' lead'+(p.auto.leadLost===1?'':'s')+' Lost (not converted in 30 days) · '+(p.auto.leadLost*(-Math.abs(Number(pts&&pts.leadLost!=null?pts.leadLost:LEAGUE_PTS.leadLost)||0)))+' pts'} style={{display:'block',fontSize:9,fontWeight:800,color:T.bad}}>−{p.auto.leadLost}L</span>}</span>
+            <span style={{textAlign:'center',fontFamily:T.mono,fontSize:12,fontWeight:800,color:p.auto.leadConv>0?T.green:T.ink2}} title={(p.auto.leadConv>0||p.auto.leadDone>0)?('+'+(p.auto.leadConv*convPts+p.auto.leadDone*convDone)+' pts from lead conversions ('+p.auto.leadDone+' installed)'):''}>{p.auto.leadConv}{p.auto.leadLost>0&&<span title={p.auto.leadLost+' lead'+(p.auto.leadLost===1?'':'s')+' Lost (not converted in 30 days) · '+(p.auto.leadLost*(-Math.abs(Number(pts&&pts.leadLost!=null?pts.leadLost:LEAGUE_PTS.leadLost)||0)))+' pts'} style={{display:'block',fontSize:9,fontWeight:800,color:T.bad}}>−{p.auto.leadLost}L</span>}{p.auto.leadFollowMiss>0&&<span title={p.auto.leadFollowMiss+' lead follow-up'+(p.auto.leadFollowMiss===1?'':'s')+' missed · '+(p.auto.leadFollowMiss*(-Math.abs(Number(pts&&pts.leadFollowup!=null?pts.leadFollowup:LEAGUE_PTS.leadFollowup)||0)))+' pts'} style={{display:'block',fontSize:9,fontWeight:800,color:T.bad}}>−{p.auto.leadFollowMiss}F</span>}</span>
             <span style={{textAlign:'right',fontFamily:T.mono,fontSize:14,fontWeight:900,color:team.accent}}>{p.pts}</span>
           </div>
         ))}
@@ -6593,8 +6788,12 @@ function LeagueScreen({ctx}) {
   // freshOps: orders + MIS re-fetched in this session — the weekly order
   // deductions are only ever settled on fresh data, never on a stale cache.
   const [freshOps,setFreshOps] = useState(false);
+  // Weeks are frozen only on freshly read leads too: a follow-up saved on another phone
+  // must not be frozen as missed because this device still has an old copy.
+  const [freshLeads,setFreshLeads] = useState(false);
   useEffect(()=>{
-    loadLeague(); try{ctx.loadLeads&&ctx.loadLeads({silent:true});}catch(e){}
+    loadLeague();
+    Promise.resolve(ctx.loadLeads?ctx.loadLeads({silent:true}):null).then(r=>{ if(r) setFreshLeads(true); }).catch(()=>{});
     Promise.all([
       Promise.resolve(ctx.loadOrders?ctx.loadOrders({silent:true}):false).catch(()=>false),
       Promise.resolve(ctx.loadMis?ctx.loadMis({silent:true}):null).catch(()=>null),
@@ -6742,7 +6941,7 @@ function LeagueScreen({ctx}) {
   // When every week of a finished month is frozen, the month itself is frozen.
   const snapTried = React.useRef({});
   useEffect(()=>{
-    if(!canEdit || !league || !freshOps || !ctx.doSaveLeagueSnapshots) return;
+    if(!canEdit || !league || !freshOps || !freshLeads || !ctx.doSaveLeagueSnapshots) return;
     const tw=league.targetWeeks||{}, dw=league.disciplineWeeks||{}, ws0=league.weekSnaps||{}, ms0=league.monthSnaps||{};
     const todayISO=_todayISO(), outW={}, outM={};
     const months=[];
@@ -6780,7 +6979,7 @@ function LeagueScreen({ctx}) {
     const wk=Object.keys(outW), mk=Object.keys(outM); if(!wk.length && !mk.length) return;
     wk.concat(mk).forEach(k=>snapTried.current[k]=1);
     ctx.doSaveLeagueSnapshots(outW, outM);
-  },[canEdit, league, freshOps, freshTargets, monthTargets, orders, soIdx, billGodown]);
+  },[canEdit, league, freshOps, freshLeads, leadMap, freshTargets, monthTargets, orders, soIdx, billGodown]);
   // The selected week's deductions: the stored ones once settled, otherwise a
   // live preview (as of today, or the week's last day if that has passed).
   const discSettled = ((league&&league.disciplineWeeks)||{})[selWeek.startISO] || null;
@@ -6899,9 +7098,9 @@ function LeagueScreen({ctx}) {
     // A frozen month keeps the target / achieved it was closed with.
     const msn = mstd.monthSnap;
     if(msn){ if(msn.target!=null) target = Number(msn.target)||0; if(msn.achieved!=null) achieved = Number(msn.achieved)||0; }
-    const manNeg = p => (Number(p.man.followupMissed)||0)+(Number(p.man.timingPenalty)||0)+(Number(p.man.dressCode)||0);
+    const manNeg = p => (Number(p.man.followupMissed)||0)+(Number(p.auto.leadFollowMiss)||0)+(Number(p.man.timingPenalty)||0)+(Number(p.man.dressCode)||0);
     const ordNeg = p => DISCIPLINE_RULES.reduce((s2,x)=>s2+(Number(p.disc[x.key])||0),0);
-    const negPts = p => Math.abs((Number(p.man.followupMissed)||0)*PTS.followupMissed + (Number(p.man.timingPenalty)||0)*PTS.timingPenalty + (Number(p.man.dressCode)||0)*PTS.dressCode) + Math.abs(Number(p.disc.pts)||0);
+    const negPts = p => Math.abs((Number(p.man.followupMissed)||0)*PTS.followupMissed + (Number(p.man.timingPenalty)||0)*PTS.timingPenalty + (Number(p.man.dressCode)||0)*PTS.dressCode) + Math.abs((Number(p.auto.leadFollowMiss)||0)*PTS.leadFollowup) + Math.abs(Number(p.disc.pts)||0);
     const ties = mstd.weekResults.filter(r=>r.done && !r.winner).length;
     return {
       target, achieved, pct: target>0 ? Math.round(achieved/target*1000)/10 : null, ties,
@@ -7691,7 +7890,8 @@ function LeagueScreen({ctx}) {
                 ['Negative points',_ptsTxt(PTS.followupMissed)+' missed follow-ups, '+_ptsTxt(PTS.timingPenalty)+' timings, '+_ptsTxt(PTS.dressCode)+' dress code / presentation'],
                 ['Happy calling',_ptsTxt(PTS.happyCalling)+' per order with a Happy Code (auto)'],
                 ['Lead converted',_ptsTxt(PTS.leadBooked)+' when a lead you added books an order on a LATER day (auto, matched by phone), plus '+_ptsTxt(PTS.leadCompleted)+' more once that order is marked Complete (Installation Done) — credited in the week it is completed. Lead added and sold on the same day → no points'],
-                ['Lead not converted in 30 days (auto)','every lead must be converted within 30 days of being added. If not, it turns LOST. For leads added from 1 Dec 2026 onwards, '+_ptsTxt(-Math.abs(PTS.leadLost))+' is deducted from that salesperson on the day it goes Lost (counted in that league week). Leads added before 1 Dec are marked Lost with no deduction (e.g. added 10 Nov, Lost 11 Dec → no points). The salesperson can reset a Lost lead from the Leads screen — its 30-day clock starts again (and it can be Lost again). A lead left Lost for more than 7 days is removed'],
+                ['Lead not converted in 30 days (auto)','every lead must be converted within 30 days of being added. If not, it turns LOST. For leads added from 1 Dec 2026 onwards, '+_ptsTxt(-Math.abs(PTS.leadLost))+' is deducted from that salesperson on the day it goes Lost (counted in that league week). Leads added before 1 Dec are marked Lost with no deduction (e.g. added 10 Nov, Lost 11 Dec → no points). The salesperson can reset a Lost lead from the Leads screen — its 30-day clock starts again (and it can be Lost again). A lead left Lost for more than 7 days stays Lost'],
+                ['Lead follow-ups (auto)','every lead added from 28 Dec 2026 gets 4 follow-up dates: within 3 days of adding it, then within 7, 10 and 10 days of the previous follow-up. From 1 Jan 2027 each follow-up not updated by its date → '+_ptsTxt(-Math.abs(PTS.leadFollowup))+', on the day after the due date. A lead with any missed follow-up earns no conversion points, even if it converts. If the customer books before a follow-up date, that follow-up is not needed'],
                 ['Weekly bill sales target (auto)','weeks 1–4: your weekly target = your monthly bill-sales target ÷ 4; achieve it within that week (only bill sales generated in that week, orders Complete / Installation Done — every week starts again from 0) → '+_ptsTxt(Math.abs(PTS.targetWeek))+'. Week 5 (29th → month end) only: '+_ptsTxt(Math.abs(PTS.targetWeek))+' if your total bill sales for the entire month reach 100% of your monthly target, else no points (a 28-day month has no week 5). Not achieved → 0 — no minus marking. Settled on the last day of each week. No monthly target set → no points'],
                 ['Team bill sales target','team weekly target = the sum of its players\' monthly targets ÷ 4, measured only on the bill sales generated in the live week (invoice dated in that week, order Complete) — previous weeks\' bills are never added. Week 5 (29th → month end) uses the same target pro-rated to its days'],
                 ['Target ± points (manual)','the admin can also add or deduct extra points'],
@@ -7997,8 +8197,172 @@ function AddLeadModal({person, people, canPickPerson, canPickDate, lead, prefill
             ? <input type="date" value={date} onChange={e=>setDate(e.target.value)} style={fld}/>
             : <div title="Leads are always added on today's date — only an admin can change it" style={{...fld,display:'flex',alignItems:'center',background:T.paper2||'#f7f7f8',fontFamily:T.mono,fontWeight:700}}>{editing?(date||'—'):'Today · '+date}</div>}</div>
         </div>
+        {!editing && /^\d{4}-\d{2}-\d{2}$/.test(date) && date>=LEAD_FOLLOWUP_FROM && (
+          <div style={{marginTop:12,padding:'9px 11px',background:T.greenSoft,border:`1px solid ${T.greenLine||T.line}`,borderRadius:8,fontSize:12,color:T.ink2,lineHeight:1.5}}>
+            <b>Follow-up dates set automatically:</b> {leadFollowupPlan({date},[],date).stages.map(x=>LEAD_FOLLOWUP_NAMES[x.stage-1]+' by '+prettyDate(x.due)).join(' · ')}
+          </div>
+        )}
         <button onClick={submit} disabled={saving||(!customer.trim()&&!contact.trim())} style={{marginTop:16,width:'100%',height:46,borderRadius:10,background:(saving||(!customer.trim()&&!contact.trim()))?T.line:T.green,color:'#fff',border:'none',fontSize:15,fontWeight:800,cursor:(saving||(!customer.trim()&&!contact.trim()))?'default':'pointer'}}>{saving?'Saving…':(editing?'Save changes':'Add lead')}</button>
       </div>
+    </div>
+  );
+}
+// A WhatsApp screenshot shrunk to a small JPEG data URL before it is uploaded.
+function _shrinkImage(file){
+  return new Promise((res, rej)=>{
+    const url=URL.createObjectURL(file), img=new Image();
+    img.onload=()=>{
+      URL.revokeObjectURL(url);
+      const k=Math.min(1, 1600/Math.max(img.naturalWidth, img.naturalHeight));
+      const c=document.createElement('canvas');
+      c.width=Math.max(1,Math.round(img.naturalWidth*k)); c.height=Math.max(1,Math.round(img.naturalHeight*k));
+      const x=c.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,c.width,c.height); x.drawImage(img,0,0,c.width,c.height);
+      res(c.toDataURL('image/jpeg',.72));
+    };
+    img.onerror=()=>{ URL.revokeObjectURL(url); rej(new Error('This file is not a picture.')); };
+    img.src=url;
+  });
+}
+// Update one follow-up of a lead: send a ready-made WhatsApp message (optional), then
+// record how it went. `stage` 1–4 = the scheduled follow-up, 0 = an extra one.
+function LeadFollowupModal({lead, person, stage, due, user, onCancel, onSave, showToast}){
+  const msgs = React.useMemo(()=>leadFollowupMessages(lead, stage, user&&user.name),[]);
+  const [pick,setPick]       = useState(0);
+  const [msg,setMsg]         = useState(msgs.list[0].text);
+  const [mode,setMode]       = useState('');
+  const [outcome,setOutcome] = useState('');
+  const [remarks,setRemarks] = useState('');
+  const [next,setNext]       = useState('');
+  const [shots,setShots]     = useState([]);
+  const [saving,setSaving]   = useState(false);
+  // One reference per opened form: a retry after a network error is stored only once.
+  const ref = React.useRef(Date.now().toString(36)+Math.random().toString(36).slice(2,8));
+  const fld={width:'100%',border:`1px solid ${T.line}`,borderRadius:8,padding:'10px 12px',fontSize:14,color:T.ink,background:'#fff',outline:'none',boxSizing:'border-box',fontFamily:T.sans};
+  const lbl={fontSize:10,fontWeight:800,color:T.ink4,letterSpacing:.6,textTransform:'uppercase',margin:'12px 0 5px'};
+  const chip=(on)=>({padding:'7px 11px',borderRadius:99,border:`1.5px solid ${on?T.green:T.line}`,background:on?T.green:'#fff',color:on?'#fff':T.ink2,fontSize:12,fontWeight:700,cursor:'pointer'});
+  const ready = !!(mode && outcome && remarks.trim()) && !saving;
+  async function addShots(e){
+    const files=Array.from(e.target.files||[]); e.target.value='';
+    const room=LEAD_FOLLOWUP_MAX_SHOTS-shots.length;
+    if(files.length>room) showToast('Up to '+LEAD_FOLLOWUP_MAX_SHOTS+' screenshots can be added','warn');
+    for(const f of files.slice(0,Math.max(0,room))){
+      try { const d=await _shrinkImage(f); setShots(s=>s.concat([d])); } catch(err){ showToast(err.message,'bad'); }
+    }
+  }
+  function send(){ _openWhatsApp(lead.contact, msg); if(!mode) setMode('WhatsApp chat'); }
+  async function save(){
+    if(!ready) return;
+    setSaving(true);
+    const ok=await onSave({ salesPerson:person, slNo:lead.slNo, customer:lead.customer||'', contact:lead.contact||'', leadDate:String(lead.date||'').slice(0,10),
+      stage, mode, outcome, remarks:remarks.trim(), next, shots, ref:ref.current });
+    setSaving(false);
+    if(ok) onCancel();
+  }
+  return (
+    <div style={{position:'fixed',inset:0,zIndex:9999,background:'rgba(0,0,0,.45)',display:'flex',alignItems:'flex-end',justifyContent:'center'}} onClick={saving?undefined:onCancel}>
+      <div onClick={e=>e.stopPropagation()} style={{width:'100%',maxWidth:600,background:'#fff',borderTopLeftRadius:16,borderTopRightRadius:16,padding:'16px 18px 24px',maxHeight:'90vh',overflowY:'auto',boxSizing:'border-box'}}>
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between'}}>
+          <div style={{fontSize:16,fontWeight:800,color:T.ink}}>{stage?LEAD_FOLLOWUP_NAMES[stage-1]+' follow-up':'Extra follow-up'}</div>
+          <button onClick={onCancel} disabled={saving} aria-label="Close" style={{width:30,height:30,borderRadius:6,background:T.paper2||'#f2f2f4',border:`1px solid ${T.line}`,cursor:'pointer',fontSize:16,color:T.ink3}}>×</button>
+        </div>
+        <div style={{fontSize:12,color:T.ink3,marginTop:2}}>{lead.customer||lead.contact}{lead.product?' · '+lead.product:''}{due?' · due by '+prettyDate(due):''}</div>
+
+        {lead.contact && (
+          <div style={{marginTop:12,padding:'11px 12px',background:T.greenSoft,border:`1px solid ${T.greenLine||T.line}`,borderRadius:10}}>
+            <div style={{fontSize:12,fontWeight:800,color:T.ink}}>WhatsApp message</div>
+            <div style={{fontSize:11,color:T.ink3,margin:'2px 0 8px'}}>{msgs.concern?<>Suggested from the last follow-up{msgs.concern.date?' ('+prettyDate(msgs.concern.date)+')':''}: <b>{msgs.concern.label}</b></>:'Suggested for this product and follow-up'}. You can edit it before sending.</div>
+            <div style={{display:'flex',flexWrap:'wrap',gap:6,marginBottom:8}}>
+              {msgs.list.map((m,i)=><button key={m.key} onClick={()=>{setPick(i);setMsg(m.text);}} style={chip(pick===i)}>{m.label}</button>)}
+            </div>
+            <textarea aria-label="WhatsApp message" value={msg} onChange={e=>setMsg(e.target.value)} rows={8} style={{...fld,fontSize:13,lineHeight:1.45,resize:'vertical'}}/>
+            <button onClick={send} disabled={!msg.trim()} style={{marginTop:8,width:'100%',height:42,borderRadius:8,border:'none',background:'#25d366',color:'#fff',fontSize:14,fontWeight:800,cursor:'pointer'}}>Send on WhatsApp</button>
+          </div>
+        )}
+
+        <div style={lbl}>How did you follow up? *</div>
+        <div style={{display:'flex',flexWrap:'wrap',gap:6}}>{LEAD_MODES.map(m=><button key={m} onClick={()=>setMode(m)} style={chip(mode===m)}>{m}</button>)}</div>
+        <div style={lbl}>Customer response *</div>
+        <div style={{display:'flex',flexWrap:'wrap',gap:6}}>{LEAD_OUTCOMES.slice().reverse().map(o=><button key={o.key} onClick={()=>setOutcome(o.label)} style={chip(outcome===o.label)}>{o.label}</button>)}</div>
+        <div style={lbl}>Remarks *</div>
+        <textarea aria-label="Remarks" value={remarks} onChange={e=>setRemarks(e.target.value)} maxLength={1000} rows={3} placeholder="What did the customer say? What is the next step?" style={{...fld,resize:'vertical'}}/>
+        <div style={lbl}>Expected visit / purchase date (optional)</div>
+        <input type="date" aria-label="Expected visit or purchase date" value={next} min={istTodayISO()} onChange={e=>setNext(e.target.value)} style={{...fld,height:42}}/>
+        <div style={lbl}>WhatsApp chat screenshots (optional, up to {LEAD_FOLLOWUP_MAX_SHOTS})</div>
+        <div style={{display:'flex',flexWrap:'wrap',gap:8}}>
+          {shots.map((s,i)=>(
+            <div key={i} style={{position:'relative',width:72,height:96}}>
+              <img src={s} alt={'Screenshot '+(i+1)} style={{width:'100%',height:'100%',objectFit:'cover',borderRadius:8,border:`1px solid ${T.line}`}}/>
+              <button onClick={()=>setShots(a=>a.filter((_,j)=>j!==i))} aria-label="Remove screenshot" style={{position:'absolute',top:-6,right:-6,width:22,height:22,borderRadius:99,border:'none',background:T.bad,color:'#fff',fontSize:13,cursor:'pointer'}}>×</button>
+            </div>
+          ))}
+          {shots.length<LEAD_FOLLOWUP_MAX_SHOTS && (
+            <label style={{width:72,height:96,borderRadius:8,border:`1.5px dashed ${T.line2||T.line}`,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:4,fontSize:11,fontWeight:700,color:T.ink3,cursor:'pointer',boxSizing:'border-box'}}>
+              {Icon.plus(T.ink3,18)}Add
+              <input type="file" accept="image/*" multiple onChange={addShots} style={{display:'none'}}/>
+            </label>
+          )}
+        </div>
+        <button onClick={save} disabled={!ready} style={{marginTop:16,width:'100%',height:46,borderRadius:10,background:ready?T.green:T.line,color:'#fff',border:'none',fontSize:15,fontWeight:800,cursor:ready?'pointer':'default'}}>{saving?'Saving…':'Save follow-up'}</button>
+        <div style={{fontSize:11,color:T.ink4,marginTop:6,textAlign:'center'}}>Saved with today's date. It can't be changed afterwards.</div>
+      </div>
+    </div>
+  );
+}
+// Full-screen view of one stored screenshot (fetched on demand).
+function LeadShotViewer({person, id, onClose}){
+  const [src,setSrc]=useState(''), [err,setErr]=useState('');
+  useEffect(()=>{ let on=true;
+    apiGet('followupShot',{person,id},40000,1).then(r=>{ if(!on) return; if(r&&r.ok&&r.data) setSrc(r.data); else setErr((r&&r.error)||'Could not open the screenshot'); }).catch(()=>{ if(on) setErr('Could not reach the server'); });
+    return ()=>{ on=false; }; },[person,id]);
+  return (
+    <div onClick={onClose} style={{position:'fixed',inset:0,zIndex:9999,background:'rgba(0,0,0,.85)',display:'flex',alignItems:'center',justifyContent:'center',padding:16}}>
+      {src?<img src={src} alt="Follow-up screenshot" style={{maxWidth:'100%',maxHeight:'100%',borderRadius:8}}/>:(err?<div style={{color:'#fff',fontSize:14}}>{err}</div>:<Spinner size={26}/>)}
+      <button onClick={onClose} aria-label="Close" style={{position:'absolute',top:14,right:14,width:38,height:38,borderRadius:99,border:'none',background:'rgba(255,255,255,.2)',color:'#fff',fontSize:20,cursor:'pointer'}}>×</button>
+    </div>
+  );
+}
+// The follow-ups of one lead, inside its card: what was done, missed (locked), due
+// and planned. `onUpdate(stage, due)` is given only to someone who may update it.
+function LeadFollowups({plan, person, closed, onUpdate}){
+  const [open,setOpen] = useState(false);
+  const [shot,setShot] = useState('');
+  const cur = plan.current;
+  const today = _todayISO();
+  const detail = r => (
+    <div style={{fontSize:12,color:T.ink2,lineHeight:1.45,marginTop:2}}>
+      <div style={{fontSize:11,color:T.ink3}}>{[prettyDate(r.date)+(r.time?', '+r.time:''), r.mode, r.outcome].filter(Boolean).join(' · ')}</div>
+      {r.remarks && <div style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{r.remarks}</div>}
+      {r.next && <div style={{fontSize:11,color:T.ink3}}>Expected visit / purchase: {prettyDate(r.next)}</div>}
+      {(r.shots||[]).length>0 && <div style={{display:'flex',flexWrap:'wrap',gap:10,marginTop:3}}>{r.shots.map((id,i)=><button key={id} onClick={()=>setShot(id)} style={{fontSize:12,fontWeight:700,color:T.green,background:'none',border:'none',padding:'4px 0',cursor:'pointer'}}>View screenshot {r.shots.length>1?i+1:''}</button>)}</div>}
+    </div>
+  );
+  const Row = ({title,tone,children,k}) => <div key={k} style={{padding:'7px 0',borderTop:`1px solid ${T.line}`}}><div style={{fontSize:12,fontWeight:800,color:tone||T.ink}}>{title}</div>{children}</div>;
+  const mark = {done:['✓',T.ok,'#fff'],missed:['✕',T.bad,'#fff'],open:['',T.warn||'#b45309','#fff'],upcoming:['','#fff',T.ink4],notneeded:['–','#fff',T.ink4]};
+  const canExtra = onUpdate && !cur && !closed;
+  return (
+    <div style={{marginTop:9,paddingTop:8,borderTop:`1px dashed ${T.line}`}}>
+      <div style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>
+        {plan.stages.map(s=>{ const m=mark[s.status]; return <span key={s.stage} title={LEAD_FOLLOWUP_NAMES[s.stage-1]+' follow-up · '+(s.status==='done'?'done '+prettyDate(s.rec.date):(s.status==='missed'?'missed on ':'by ')+prettyDate(s.due))} style={{width:22,height:22,borderRadius:99,background:m[1],color:m[2],border:`1.5px solid ${m[1]==='#fff'?T.line:m[1]}`,fontSize:11,fontWeight:800,display:'inline-flex',alignItems:'center',justifyContent:'center',boxSizing:'border-box'}}>{m[0]||s.stage}</span>; })}
+        <span style={{flex:1,minWidth:120,fontSize:11.5,fontWeight:700,color:cur&&plan.dueToday?T.bad:T.ink3}}>
+          {cur?LEAD_FOLLOWUP_NAMES[cur.stage-1]+' follow-up '+(plan.dueToday?'due TODAY':'by '+prettyDate(cur.due)):(plan.tracked?(closed?'Order booked':'Follow-ups over'):(plan.extras.length?plan.extras.length+' follow-up'+(plan.extras.length===1?'':'s'):'No follow-ups yet'))}
+          {plan.missed.length>0 && <span style={{color:T.bad}}> · {plan.missed.length} missed</span>}
+        </span>
+        {(plan.stages.length>0||plan.extras.length>0) && <button onClick={()=>setOpen(v=>!v)} aria-expanded={open} style={{fontSize:12,fontWeight:700,color:T.ink3,background:'none',border:'none',padding:'6px 0',cursor:'pointer'}}>{open?'Hide':'Details'}</button>}
+        {onUpdate && cur && <button onClick={()=>onUpdate(cur.stage,cur.due)} style={{height:32,padding:'0 12px',borderRadius:7,border:'none',background:plan.dueToday?T.bad:T.green,color:'#fff',fontSize:12,fontWeight:800,cursor:'pointer'}}>Update</button>}
+        {canExtra && <button onClick={()=>onUpdate(0,'')} style={{height:32,padding:'0 12px',borderRadius:7,border:`1px solid ${T.line}`,background:'#fff',color:T.ink2,fontSize:12,fontWeight:700,cursor:'pointer'}}>+ Follow-up</button>}
+      </div>
+      {open && (
+        <div style={{marginTop:8}}>
+          {plan.stages.map(s=>{
+            const nm=LEAD_FOLLOWUP_NAMES[s.stage-1]+' follow-up';
+            if(s.status==='missed') return <Row k={s.stage} key={s.stage} title={nm} tone={T.bad}><input disabled readOnly aria-label={nm} value={'Follow-up missed on '+prettyDate(s.due)} style={{width:'100%',height:36,marginTop:4,border:`1px solid ${T.line}`,borderRadius:7,padding:'0 10px',background:'#eeeef0',color:T.bad,WebkitTextFillColor:T.bad,opacity:1,fontSize:12.5,fontWeight:700,boxSizing:'border-box',cursor:'not-allowed'}}/></Row>;
+            if(s.status==='done') return <Row k={s.stage} key={s.stage} title={nm+' · done'} tone={T.ok}>{detail(s.rec)}</Row>;
+            return <Row k={s.stage} key={s.stage} title={nm}><div style={{fontSize:12,color:T.ink3,marginTop:2}}>{s.status==='notneeded'?'Not needed — the customer has booked':(s.due===today?'Due today':'Due by '+prettyDate(s.due))}</div></Row>;
+          })}
+          {plan.extras.map((r,i)=><Row k={'x'+i} key={'x'+i} title={(plan.tracked?'Extra follow-up ':'Follow-up ')+(i+1)} tone={T.ok}>{detail(r)}</Row>)}
+        </div>
+      )}
+      {shot && <LeadShotViewer person={person} id={shot} onClose={()=>setShot('')}/>}
     </div>
   );
 }
@@ -9458,13 +9822,14 @@ function quizTileSub() {
 }
 
 function LeadsScreen({ctx}){
-  const {user,orders,leads,leadsLoading,nav,loadLeads,doAddLead,doEditLead,doDeleteLead,doResetLead} = ctx;
-  // Access: every salesperson (and manager) sees, adds, edits and deletes only
-  // their OWN lead register. Only an admin can open and change every register.
-  // A read-only (dummy) login can view all registers but change nothing.
+  const {user,orders,leads,leadsLoading,nav,loadLeads,doAddLead,doEditLead,doDeleteLead,doResetLead,doAddLeadFollowup,showToast} = ctx;
+  // Access: a salesperson sees and updates only their OWN lead register. The owner /
+  // admin and the manager see everyone's leads and follow-ups; only an admin (or
+  // owner) can change another person's. A read-only (dummy) login can view all
+  // registers but change nothing.
   const isAdmin = normRole(user?.role) === 'admin';
   const readOnly = isReadOnlyUser(user);
-  const canViewAll = isAdmin || readOnly;
+  const canViewAll = hasManagerAccess(user);   // admin / owner, manager, read-only
   // All registers: the core team plus any "<NAME> LEADS" tab the server returned.
   const allPeople = React.useMemo(()=>{
     const out = LEADS_PEOPLE.slice();
@@ -9486,23 +9851,32 @@ function LeadsScreen({ctx}){
   // A lead is "converted" by the FIRST order booked on a LATER DAY than the lead was
   // added (lead Saturday → sale Sunday counts; same-day sale does not). Leads added
   // also follow the 30-day rule (see leadLifecycle): not converted
-  // within 30 days → Lost (−5), resettable for 7 days, then removed from this list.
+  // within 30 days → Lost (−5), resettable for 7 days, after which it stays Lost.
   const today = _todayISO();
   const phoneDates = React.useMemo(()=>_leadOrderDates(orders, sel),[orders,sel]);
   const life = React.useMemo(()=>{ const m=new Map(); allRows.forEach(l=>m.set(l, leadLifecycle(l, phoneDates, today))); return m; },[allRows,phoneDates,today]);
   const lifeOf = l => life.get(l) || leadLifecycle(l, phoneDates, today);
-  // Removed leads (Lost for more than 7 days) drop out of the register view.
-  const rows = React.useMemo(()=>allRows.filter(l=>lifeOf(l).status!=='removed'),[allRows,life]);
-  const removedRows = allRows.filter(l=>lifeOf(l).status==='removed');
+  const rows = allRows;
   const lostRows = rows.filter(l=>lifeOf(l).status==='lost');
+  const resetRows = lostRows.filter(l=>!lifeOf(l).expired);        // still inside the 7-day reset window
+  const plans = React.useMemo(()=>{ const m=new Map(); allRows.forEach(l=>m.set(l, leadFollowupPlan(l, phoneDates.all.get(_normPhone(l.contact)), today))); return m; },[allRows,phoneDates,today]);
+  const planOf = l => plans.get(l) || leadFollowupPlan(l, [], today);
+  const fuTodayRows  = rows.filter(l=>planOf(l).dueToday);
+  const fuMissedRows = rows.filter(l=>planOf(l).missed.length>0);
+  const fuCharged = rows.reduce((s,l)=>s+planOf(l).charged.length,0);
+  const fuPts = -Math.abs(Number(leaguePts(ctx.league).leadFollowup)||0);   // admin-adjustable (default −2)
+  const [filter,setFilter] = useState('all');
+  useEffect(()=>{ setFilter('all'); },[sel]);
+  const shownRows = filter==='today'?fuTodayRows:(filter==='missed'?fuMissedRows:(filter==='lost'?lostRows:rows));
+  const [fuModal,setFuModal] = useState(null);   // { lead, stage, due, person }
   const dueRows  = rows.filter(l=>{ const lc=lifeOf(l); return lc.tracked && lc.status==='open'; });
-  const lostPenalty = allRows.reduce((s,l)=>s+lifeOf(l).lost.length,0);
-  const lostPenRows = lostRows.filter(l=>lifeOf(l).penalised);
+  const lostPenRows = resetRows.filter(l=>lifeOf(l).penalised);
   const lostPts = -Math.abs(Number(leaguePts(ctx.league).leadLost)||0);   // admin-adjustable (default −5)
   // The order ISO date that converted this lead, or null if it hasn't converted.
   const convOrderISO = l => lifeOf(l).convISO || null;
   const isConverted = l => !!convOrderISO(l);
   const convCount = rows.filter(isConverted).length;
+  const convEarn  = rows.filter(l=>isConverted(l) && !planOf(l).missed.length).length;   // a missed follow-up forfeits the points
 
   // ── Estimated & conversion value, per month ──────────────────────────────────
   // Estimated value is bucketed by the month the lead was ADDED; conversion value
@@ -9568,7 +9942,7 @@ function LeadsScreen({ctx}){
           </div>
           <div style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:8,padding:'10px 12px'}}>
             <div style={{fontSize:9,color:T.ink4,fontWeight:700,letterSpacing:.8}}>CONVERTED</div>
-            <div style={{fontSize:24,fontWeight:800,color:convCount>0?T.green:T.ink,lineHeight:1.1,marginTop:2}}>{convCount}<span style={{fontSize:11,fontWeight:700,color:T.ink4}}> · +{convCount*6} pts</span></div>
+            <div style={{fontSize:24,fontWeight:800,color:convCount>0?T.green:T.ink,lineHeight:1.1,marginTop:2}}>{convCount}<span style={{fontSize:11,fontWeight:700,color:T.ink4}}> · +{convEarn*6} pts</span></div>
           </div>
           <div style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:8,padding:'10px 12px'}}>
             <div style={{fontSize:9,color:T.ink4,fontWeight:700,letterSpacing:.8}}>EST. VALUE</div>
@@ -9601,21 +9975,26 @@ function LeadsScreen({ctx}){
         )}
 
         {/* 30-day rule warnings for this register */}
-        {(lostRows.length>0 || dueRows.length>0 || removedRows.length>0) && (
+        {(resetRows.length>0 || dueRows.length>0 || fuTodayRows.length>0 || fuMissedRows.length>0) && (
           <div style={{margin:'10px 16px 2px',display:'flex',flexDirection:'column',gap:6}}>
-            {lostRows.length>0 && (()=>{ const soon=Math.min(...lostRows.map(l=>lifeOf(l).daysToReset)); return (
+            {fuTodayRows.length>0 && (
               <div style={{padding:'10px 12px',background:'#fdecec',border:'1px solid #f0b4b4',borderRadius:8,fontSize:12,color:'#9b1c1c',lineHeight:1.45}}>
-                <b>⚠ {lostRows.length} lead{lostRows.length===1?' is':'s are'} LOST</b> — not converted within {LEAD_CONVERT_DAYS} days{lostPenRows.length>0?<> ({lostPenRows.length===lostRows.length?'':lostPenRows.length+' of them added from 1 Dec: '}{_ptsTxt(lostPts)} each in the 4S Premier League)</>:''}. Reset {lostRows.length===1?'it':'them'} within {LEAD_RESET_GRACE_DAYS} days or {lostRows.length===1?'it':'they'} will be removed — {soon<=0?'the first one is removed after TODAY':'the first one is removed in '+soon+' day'+(soon===1?'':'s')}.
+                <b>📞 {fuTodayRows.length} follow-up{fuTodayRows.length===1?'':'s'} due TODAY</b> — {fuTodayRows.slice(0,4).map(l=>l.customer||l.contact).join(', ')}{fuTodayRows.length>4?' and '+(fuTodayRows.length-4)+' more':''}. If not updated today, {fuTodayRows.length===1?'it is':'they are'} marked missed ({_ptsTxt(fuPts)} each, and no conversion points for that lead).
+              </div>
+            )}
+            {fuMissedRows.length>0 && (
+              <div style={{padding:'10px 12px',background:'#fff',border:`1px solid ${T.line}`,borderRadius:8,fontSize:12,color:T.ink2,lineHeight:1.45}}>
+                <b style={{color:T.bad}}>{fuMissedRows.length} lead{fuMissedRows.length===1?' has':'s have'} missed follow-ups</b> — {_ptsTxt(fuCharged*fuPts)} in the 4S Premier League so far. {fuMissedRows.length===1?'This lead earns':'These leads earn'} no conversion points.
+              </div>
+            )}
+            {resetRows.length>0 && (()=>{ const soon=Math.min(...resetRows.map(l=>lifeOf(l).daysToReset)); const one=resetRows.length===1; return (
+              <div style={{padding:'10px 12px',background:'#fdecec',border:'1px solid #f0b4b4',borderRadius:8,fontSize:12,color:'#9b1c1c',lineHeight:1.45}}>
+                <b>⚠ {resetRows.length} lead{one?' is':'s are'} LOST and can still be reset</b> — not converted within {LEAD_CONVERT_DAYS} days{lostPenRows.length>0?<> ({lostPenRows.length===resetRows.length?'':lostPenRows.length+' of them added from 1 Dec: '}{_ptsTxt(lostPts)} each in the 4S Premier League)</>:''}. Reset {one?'it':'them'} within {LEAD_RESET_GRACE_DAYS} days, or {one?'it stays':'they stay'} Lost — {soon<=0?'TODAY is the last day for the first one':'the first one has '+soon+' day'+(soon===1?'':'s')+' left'}.
               </div>); })()}
             {dueRows.length>0 && (()=>{ const soon=Math.min(...dueRows.map(l=>lifeOf(l).daysLeft)); const urgent=dueRows.filter(l=>lifeOf(l).daysLeft<=7).length; return (
               <div style={{padding:'10px 12px',background:urgent?'#fff4e5':T.greenSoft,border:`1px solid ${urgent?'#f0c68a':(T.greenLine||T.line)}`,borderRadius:8,fontSize:12,color:urgent?'#8a4b00':T.ink2,lineHeight:1.45}}>
                 <b>⏳ {dueRows.length} lead{dueRows.length===1?'':'s'} to convert</b> — each must be converted within {LEAD_CONVERT_DAYS} days of adding, or it turns Lost{dueRows.some(l=>lifeOf(l).penalised)?<> ({_ptsTxt(lostPts)} for leads added from 1 Dec)</>:''}. {soon<=0?'One is due TODAY':'Next due in '+soon+' day'+(soon===1?'':'s')}{urgent?' · '+urgent+' due within 7 days':''}.
               </div>); })()}
-            {removedRows.length>0 && (
-              <div style={{padding:'8px 12px',background:'#fff',border:`1px dashed ${T.line}`,borderRadius:8,fontSize:11,color:T.ink4,lineHeight:1.4}}>
-                {removedRows.length} lead{removedRows.length===1?' was':'s were'} removed (Lost for more than {LEAD_RESET_GRACE_DAYS} days without a reset). Lost-lead deductions so far: {lostPenalty}.
-              </div>
-            )}
           </div>
         )}
 
@@ -9635,6 +10014,14 @@ function LeadsScreen({ctx}){
           {leadsLoading && <Spinner size={14}/>}
         </div>
         <div style={{padding:'0 16px 20px'}}>
+          {rows.length>0 && (
+            <div style={{display:'flex',gap:6,overflowX:'auto',marginBottom:8}}>
+              {[['all','All',rows.length],['today','Follow-up today',fuTodayRows.length],['missed','Missed follow-up',fuMissedRows.length],['lost','Lost',lostRows.length]].map(([k,lb,n])=>(
+                <button key={k} onClick={()=>setFilter(k)} style={{flexShrink:0,padding:'7px 11px',borderRadius:99,border:`1.5px solid ${filter===k?T.green:T.line}`,background:filter===k?T.green:'#fff',color:filter===k?'#fff':T.ink2,fontSize:12,fontWeight:700,cursor:'pointer'}}>{lb} {n}</button>
+              ))}
+            </div>
+          )}
+          {rows.length>0 && shownRows.length===0 && <div style={{background:'#fff',border:`1px dashed ${T.line}`,borderRadius:10,padding:'22px 16px',textAlign:'center',fontSize:13,color:T.ink3}}>No leads here.</div>}
           {rows.length===0 ? (
             <div style={{background:'#fff',border:`1px dashed ${T.line}`,borderRadius:10,padding:'28px 16px',textAlign:'center'}}>
               <div style={{fontSize:30,marginBottom:6}}>🗒️</div>
@@ -9643,7 +10030,8 @@ function LeadsScreen({ctx}){
             </div>
           ) : (
             <div style={{display:'flex',flexDirection:'column',gap:8}}>
-              {rows.map((l,i)=>{
+              {shownRows.map((l,i)=>{
+                const plan=planOf(l); const fuMissed=plan.missed.length>0;
                 const cISO=convOrderISO(l); const conv=!!cISO;
                 const lc=lifeOf(l); const isLost=lc.status==='lost'; const isDue=lc.tracked&&lc.status==='open';
                 const dueTone = isDue ? (lc.daysLeft<=3?T.bad:(lc.daysLeft<=10?(T.warn||'#b45309'):T.green)) : null;
@@ -9652,19 +10040,19 @@ function LeadsScreen({ctx}){
                 const _ld = String(l.date||'').slice(0,10);
                 const canDel = isAdmin || !lc.penalised || _ld>=today;
                 return (
-                <div key={i} style={{background:isLost?'#fff8f8':'#fff',border:`1px solid ${edge||T.line}`,borderRadius:10,padding:'11px 13px',position:'relative',overflow:'hidden'}}>
+                <div key={sel+'|'+(l.slNo||i)+'|'+(l.contact||'')+'|'+i} style={{background:isLost?'#fff8f8':'#fff',border:`1px solid ${edge||T.line}`,borderRadius:10,padding:'11px 13px',position:'relative',overflow:'hidden'}}>
                   {edge && <div style={{position:'absolute',left:0,top:0,bottom:0,width:3,background:edge}}/>}
                   <div style={{display:'flex',alignItems:'flex-start',justifyContent:'space-between',gap:10}}>
                     <div style={{minWidth:0,flex:1}}>
                       <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}>
                         <span style={{fontFamily:T.mono,fontSize:10,color:T.ink4,fontWeight:700}}>#{l.slNo||(i+1)}</span>
                         <span style={{fontSize:14,fontWeight:800,color:T.ink}}>{l.customer||'—'}</span>
-                        {conv && <span style={{fontSize:9,fontWeight:900,letterSpacing:.4,color:'#fff',background:T.green,padding:'2px 7px',borderRadius:99,textTransform:'uppercase'}}>Converted · +1 · +5 on install</span>}
+                        {conv && <span style={{fontSize:9,fontWeight:900,letterSpacing:.4,color:'#fff',background:T.green,padding:'2px 7px',borderRadius:99,textTransform:'uppercase'}}>{fuMissed?'Converted · no points (follow-up missed)':'Converted · +1 · +5 on install'}</span>}
                         {isLost && <span style={{fontSize:9,fontWeight:900,letterSpacing:.4,color:'#fff',background:T.bad,padding:'2px 7px',borderRadius:99,textTransform:'uppercase'}}>Lost{lc.penalised?' · '+_ptsTxt(lostPts):''}</span>}
                         {lc.lostCount>0 && !isLost && (lc.penalised || lc.status!=='converted') && <span title={lc.penalised?'Times this lead went Lost (one deduction each)':'Times this lead went Lost'} style={{fontSize:9,fontWeight:800,color:T.bad,border:`1px solid ${T.bad}`,padding:'1px 6px',borderRadius:99}}>Lost ×{lc.lostCount}</span>}
                       </div>
                       {isDue && <div style={{marginTop:5,fontSize:11.5,fontWeight:800,color:dueTone}}>⏳ {lc.daysLeft<=0?'Convert TODAY — last day, or this lead is Lost':'Convert within '+lc.daysLeft+' day'+(lc.daysLeft===1?'':'s')+' (by '+lc.deadline+') or this lead is Lost'}</div>}
-                      {isLost && <div style={{marginTop:5,fontSize:11.5,fontWeight:800,color:T.bad}}>⚠ Not converted in {LEAD_CONVERT_DAYS} days — Lost on {lc.lostOn}. {lc.daysToReset<=0?'Reset it TODAY or it will be removed':'Reset within '+lc.daysToReset+' day'+(lc.daysToReset===1?'':'s')+' (by '+lc.resetBy+') or it will be removed'}.</div>}
+                      {isLost && <div style={{marginTop:5,fontSize:11.5,fontWeight:800,color:T.bad}}>⚠ Not converted in {LEAD_CONVERT_DAYS} days — Lost on {lc.lostOn}. {lc.expired?'Not reset within '+LEAD_RESET_GRACE_DAYS+' days — it stays Lost':(lc.daysToReset===0?'TODAY is the last day to reset it':'Reset within '+lc.daysToReset+' day'+(lc.daysToReset===1?'':'s')+' (by '+lc.resetBy+') or it stays Lost')}.</div>}
                       {l.product && <div style={{fontSize:12,color:T.ink2,marginTop:3}}>{l.product}</div>}
                       <div style={{fontSize:11,color:T.ink4,fontFamily:T.mono,marginTop:3}}>{l.date||'—'}{l.time?' '+l.time:''}{l.contact?' · '+l.contact:''}{conv?' · converted '+_monLabel(cISO.slice(0,7)):''}</div>
                     </div>
@@ -9673,12 +10061,13 @@ function LeadsScreen({ctx}){
                       <div style={{display:'flex',alignItems:'center',justifyContent:'flex-end',gap:10,marginTop:6}}>
                         {!readOnly && (isAdmin||isOwn) && conv && <button onClick={e=>{e.stopPropagation();setAddPrefill({customer:l.customer||'',contact:l.contact||''});setShowAdd(true);}} title="Log new items this customer now wants — starts a fresh lead; the converted one keeps its points" style={{fontSize:11,fontWeight:800,color:T.green,background:'none',border:'none',padding:0,cursor:'pointer'}}>＋ New items</button>}
                         {!readOnly && (isAdmin||isOwn) && <button onClick={e=>{e.stopPropagation();setEditLead({...l,_person:sel,_converted:conv});}} style={{fontSize:11,fontWeight:700,color:T.ink3,background:'none',border:'none',padding:0,cursor:'pointer'}}>Edit ✎</button>}
-                        {!readOnly && (isAdmin||isOwn) && isLost && <button onClick={async e=>{e.stopPropagation(); if(!window.confirm('Reset lead #'+(l.slNo||(i+1))+(l.customer?' · '+l.customer:'')+'?\n\nIts '+LEAD_CONVERT_DAYS+'-day conversion clock starts again from today.'+(lc.penalised?' The '+Math.abs(lostPts)+' points already deducted stay deducted.':''))) return; await doResetLead({salesPerson:sel,slNo:l.slNo});}} style={{fontSize:11,fontWeight:800,color:'#fff',background:T.bad,border:'none',borderRadius:6,padding:'4px 9px',cursor:'pointer'}}>↻ Reset</button>}
+                        {!readOnly && (isAdmin||(isOwn&&!lc.expired)) && isLost && <button onClick={async e=>{e.stopPropagation(); if(!window.confirm('Reset lead #'+(l.slNo||(i+1))+(l.customer?' · '+l.customer:'')+'?\n\nIts '+LEAD_CONVERT_DAYS+'-day conversion clock starts again from today.'+(lc.penalised?' The '+Math.abs(lostPts)+' points already deducted stay deducted.':''))) return; await doResetLead({salesPerson:sel,slNo:l.slNo});}} style={{fontSize:11,fontWeight:800,color:'#fff',background:T.bad,border:'none',borderRadius:6,padding:'4px 9px',cursor:'pointer'}}>↻ Reset</button>}
                         {!readOnly && (isAdmin||isOwn) && canDel && <button onClick={async e=>{e.stopPropagation(); if(!window.confirm('Delete lead #'+(l.slNo||(i+1))+(l.customer?' · '+l.customer:'')+' for '+sel+'? This cannot be undone.')) return; await doDeleteLead({salesPerson:sel,slNo:l.slNo});}} style={{fontSize:11,fontWeight:700,color:T.bad,background:'none',border:'none',padding:0,cursor:'pointer'}}>Delete ✕</button>}
                         {l.contact && <a href={'https://wa.me/91'+_normPhone(l.contact)} target="_blank" rel="noopener" onClick={e=>e.stopPropagation()} style={{fontSize:11,fontWeight:700,color:T.green,textDecoration:'none'}}>WhatsApp ↗</a>}
                       </div>
                     </div>
                   </div>
+                  <LeadFollowups plan={plan} person={sel} closed={conv||plan.stages.some(x=>x.status==='notneeded')} onUpdate={(!readOnly&&(isAdmin||isOwn))?((stage,due)=>setFuModal({lead:l,stage,due,person:sel})):null}/>
                 </div>
               );})}
             </div>
@@ -9697,6 +10086,9 @@ function LeadsScreen({ctx}){
           onCancel={()=>{setShowAdd(false);setAddPrefill(null);}}
           onSave={doAddLead}
         />
+      )}
+      {fuModal && (
+        <LeadFollowupModal lead={fuModal.lead} person={fuModal.person} stage={fuModal.stage} due={fuModal.due} user={user} showToast={showToast} onCancel={()=>setFuModal(null)} onSave={doAddLeadFollowup}/>
       )}
       {editLead && (
         <AddLeadModal
@@ -11446,13 +11838,14 @@ function HomeScreen({ctx}) {
   // 30-day rule warning on the tile: the signed-in salesperson's own Lost leads
   // (to reset) and leads due to convert within 7 days.
   const myLeadKey  = leadsPersonFor(user, Object.keys(ctx.leads||{}));
+  const myFollowups = React.useMemo(()=>leadFollowupsDueToday(ctx.leads, myLeadKey, orders),[ctx.leads, orders, myLeadKey]);
   const myLeadWarn = React.useMemo(()=>{
     const list=(ctx.leads&&ctx.leads[myLeadKey])||[]; if(!list.length) return '';
     const pd=_leadOrderDates(orders, myLeadKey); const today=_todayISO();
     let lost=0, due=0;
-    list.forEach(l=>{ const lc=leadLifecycle(l, pd, today); if(lc.status==='lost') lost++; else if(lc.tracked&&lc.status==='open'&&lc.daysLeft<=7) due++; });
-    return [lost?('⚠ '+lost+' lost — reset'):'', due?('⏳ '+due+' due ≤7d'):''].filter(Boolean).join(' · ');
-  },[ctx.leads, orders, myLeadKey]);
+    list.forEach(l=>{ const lc=leadLifecycle(l, pd, today); if(lc.status==='lost'){ if(!lc.expired) lost++; } else if(lc.tracked&&lc.status==='open'&&lc.daysLeft<=7) due++; });
+    return [myFollowups.length?('📞 '+myFollowups.length+' follow-up'+(myFollowups.length===1?'':'s')+' today'):'', lost?('⚠ '+lost+' lost — reset'):'', due?('⏳ '+due+' due ≤7d'):''].filter(Boolean).join(' · ');
+  },[ctx.leads, orders, myLeadKey, myFollowups]);
   const custScope  = hasManagerAccess(user) ? {all:true} : {salesExec:user?.name||''};
   const custEvs    = buildCustomerEvents(orders, custScope);
   const custToday  = custEvs.filter(e=>e.days===0).length;
@@ -11517,6 +11910,16 @@ function HomeScreen({ctx}) {
           <div style={{margin:'0 18px 10px',padding:'10px 14px',background:priceSyncError?T.badSoft:T.warnSoft,border:`1.5px solid ${priceSyncError?T.bad:T.warn}`,borderRadius:8,display:'flex',alignItems:'center',justifyContent:'space-between',gap:10}}>
             <div style={{fontSize:12,color:priceSyncError?T.bad:T.warn,fontWeight:600,flex:1}}>{priceSyncError?'Price list sync failed — tap to retry':'Price list not loaded yet'}</div>
             <button onClick={syncPriceList} disabled={loading} style={{flexShrink:0,padding:'6px 12px',borderRadius:6,background:priceSyncError?T.bad:T.warn,color:'#fff',border:'none',fontSize:12,fontWeight:700,cursor:'pointer'}}>{loading?'…':'Load'}</button>
+          </div>
+        )}
+        {/* My lead follow-ups due today */}
+        {myFollowups.length>0 && (
+          <div onClick={()=>nav('leads')} style={{margin:'0 18px 12px',padding:'11px 14px',background:T.badSoft||'#fdecec',border:'1.5px solid '+T.bad,borderRadius:8,display:'flex',alignItems:'center',gap:10,cursor:'pointer'}}>
+            <div style={{flex:1,minWidth:0}}>
+              <div style={{fontSize:12,fontWeight:800,color:T.bad}}>{myFollowups.length} lead follow-up{myFollowups.length===1?'':'s'} due today</div>
+              <div style={{fontSize:11,color:T.ink3,marginTop:1,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{myFollowups.slice(0,3).map(x=>x.lead.customer||x.lead.contact).join('  |  ')}</div>
+            </div>
+            <span style={{flexShrink:0,height:32,padding:'0 14px',borderRadius:6,background:T.bad,color:'#fff',fontSize:12,fontWeight:700,display:'inline-flex',alignItems:'center'}}>Update</span>
           </div>
         )}
         {/* Resume an unsaved order draft (autosaved locally, restored after login). */}
@@ -16674,6 +17077,7 @@ function NotificationsScreen({ctx}) {
   const committedCount = misList.filter(m=>m.committed).length;
 
   const groups = [
+    {kind:'leadfollow', label:'Lead follow-ups due today', icon:<span style={{fontSize:15,lineHeight:'15px'}}>📞</span>, tone:T.bad, soft:T.badSoft||'#fdecec'},
     {kind:'empbday',  label:'4S team birthdays', icon:<span style={{fontSize:15,lineHeight:'15px'}}>🎂</span>, tone:T.green, soft:T.greenSoft},
     {kind:'neworder', label:'New orders placed', icon:<span style={{fontSize:15,lineHeight:'15px'}}>🎉</span>, tone:T.green, soft:T.greenSoft},
     {kind:'occasion', label:'Customer birthdays & anniversaries', icon:<span style={{fontSize:15,lineHeight:'15px'}}>🎂</span>, tone:T.green, soft:T.greenSoft},
@@ -16761,7 +17165,7 @@ function NotificationsScreen({ctx}) {
               </div>
               <div style={{background:'#fff',borderTop:`1px solid ${T.line}`,borderBottom:`1px solid ${T.line}`}}>
                 {items.map((n,i)=>(
-                  <div key={n.id} onClick={()=> n.kind==='empbday' ? nav('employees') : n.kind==='occasion' ? nav('mycustomers') : openOrder(n.order)} style={{display:'flex',gap:10,padding:'11px 16px',alignItems:'flex-start',borderBottom:i<items.length-1?`1px solid ${T.line}`:'none',cursor:'pointer',borderLeft:`3px solid ${g.tone}`}}>
+                  <div key={n.id} onClick={()=> n.kind==='leadfollow' ? nav('leads') : n.kind==='empbday' ? nav('employees') : n.kind==='occasion' ? nav('mycustomers') : openOrder(n.order)} style={{display:'flex',gap:10,padding:'11px 16px',alignItems:'flex-start',borderBottom:i<items.length-1?`1px solid ${T.line}`:'none',cursor:'pointer',borderLeft:`3px solid ${g.tone}`}}>
                     <div style={{flex:1,minWidth:0}}>
                       <div style={{fontSize:13,fontWeight:700,color:T.ink}}>{n.title}</div>
                       <div style={{fontSize:11.5,color:T.ink3,marginTop:2,lineHeight:1.45}}>{n.body}</div>

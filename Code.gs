@@ -31,7 +31,7 @@ var OPS_SHEET_ID    = '12RtOVqlOicoGlF2oLRBv3wB9eeludiz08AFKbhPcNqs';
 // CRM spreadsheet ("B2C FRANCHISE APP ORDER DETAILS 26-27") — one row per ordered item
 var CRM_SHEET_ID    = '1wFpK-WokcZB6k1vzG7B6JO5TdGHrUwdgvVm_-UQse54';
 var CRM_TAB_NAME    = 'B2C FRANCHISE APP ORDER DETAILS 26-27';
-var SCRIPT_VERSION  = 'v102';   // bump this whenever you redeploy
+var SCRIPT_VERSION  = 'v103';   // bump this whenever you redeploy
 // MIS_Daily tab (in the OPS sheet) — Godrej MIS committed-stock feed, imported by
 // the CRM dashboard (godrej-crm-streamlit) from the daily Godrej MIS e-mail.
 // Keyed by SO_NO (= the order's WON / Godrej SO number).
@@ -254,6 +254,7 @@ function doGet(e) {
       case 'lookupCustomer': result = handleLookupCustomer(p);  break;
       case 'serviceRequests':result = handleListServiceRequests(); break;
       case 'leads':          result = handleLeads(p);           break;
+      case 'followupShot':   result = handleFollowupShot(p);    break;
       case 'contactTags':    result = handleContactTags(p);     break;
       case 'offersSent':     result = handleOffersSent();       break;
       case 'goldenCustomers':result = handleGoldenCustomers();  break;
@@ -322,6 +323,7 @@ function doPost(e) {
       case 'editLead':        result = handleEditLead(body);          break;
       case 'deleteLead':      result = handleDeleteLead(body);        break;
       case 'resetLead':       result = handleResetLead(body);         break;
+      case 'addLeadFollowup': result = handleAddLeadFollowup(body);   break;
       case 'sendWhatsApp':    result = handleSendWhatsApp(body);      break;
       case 'markOfferSent':   result = handleMarkOfferSent(body);     break;
       case 'resetOffersSent': result = handleResetOffersSent(body);   break;
@@ -4984,7 +4986,11 @@ function _leadCols(sh) {
     time:     find(function (s) { return s === 'time' || s.indexOf('time') === 0 || s.indexOf(' time') >= 0; }, -1),
     // RESETS: comma-separated yyyy-mm-dd dates on which a Lost lead was reset
     // (restarting its 30-day clock). Appended on the first reset (-1 until then).
-    resets:   find(function (s) { return s.indexOf('reset') === 0; }, -1)
+    resets:   find(function (s) { return s.indexOf('reset') === 0; }, -1),
+    // FOLLOWUPS: JSON list of the follow-ups recorded on the lead (the app reads
+    // this). FOLLOWUP SCHEDULE: the same in plain words, for people reading the sheet.
+    followups: find(function (s) { return s === 'followups'; }, -1),
+    fuSched:   find(function (s) { return s === 'followup schedule'; }, -1)
   };
 }
 
@@ -5025,6 +5031,11 @@ function handleLeads(p) {
     }
     var byPerson = {};
     var people = _leadsPeople();
+    // Everyone's follow-up DATES are needed for the league points, but the remarks
+    // and screenshots are only for the lead's own salesperson and admin / manager.
+    var by = (p && p.by) || '';
+    var seeAll = _lookupRole(by) !== 'sales';
+    var mine = seeAll ? '' : _leadsPersonFromName(String(_lookupName(by) || by || ''), people);
     people.forEach(function (person) {
       var rows = [];
       var sh = ss.getSheetByName(_leadsSheetName(person));
@@ -5051,7 +5062,10 @@ function handleLeads(p) {
               contact:  contact,
               product:  product,
               amount:   String(amt == null ? '' : amt).trim(),
-              resets:   _leadResetsStr(g(C.resets), tz)
+              resets:   _leadResetsStr(g(C.resets), tz),
+              followups: _leadFollowups(g(C.followups)).map(function (f) {
+                return (seeAll || person === mine) ? f : { stage: f.stage, date: f.date };
+              })
             });
           }
         }
@@ -5151,9 +5165,17 @@ function handleAddLead(body) {
     var sh = _leadsSheet(person, true);
     if (!sh) return { ok: false, error: 'Cannot open leads sheet for ' + person };
     var tz = Session.getScriptTimeZone() || 'Asia/Kolkata';
-    var C = _ensureLeadTimeCol(sh);
+    _ensureLeadTimeCol(sh);
+    var C = _ensureLeadFollowupCols(sh);
     var last = sh.getLastRow();
-    var slNo = Math.max(0, last - 1) + 1;                 // next running SL NO
+    // Next SL NO: above every number in use, so that after a deletion a new lead
+    // never shares its number (and its follow-ups) with an existing one.
+    var slNo = Math.max(0, last - 1) + 1;
+    if (last >= 2) {
+      sh.getRange(2, C.sl + 1, last - 1, 1).getValues().forEach(function (v) {
+        var n = Number(v[0]); if (n >= slNo) slNo = Math.floor(n) + 1;
+      });
+    }
     var nowD = new Date();
     var todayStr = _fmtDate(nowD, 'Asia/Kolkata', 'yyyy-MM-dd');
     // Only an admin may add a lead on another date; everyone else's lead is
@@ -5172,6 +5194,7 @@ function handleAddLead(body) {
     put(C.product, product);
     put(C.amount, (amountIn === '' ? '' : (Number(amountIn) || amountIn)));
     put(C.time, timeStr);
+    put(C.fuSched, _leadFollowupText(dateStr, []));       // follow-up dates are set the moment a lead is added
     sh.appendRow(row);
 
     _appendLog(by, '', 'ADD_LEAD', person + ' · ' + customer + (contact ? ' · ' + contact : ''));
@@ -5232,6 +5255,11 @@ function handleEditLead(body) {
     put(C.contact, contact);
     put(C.product, product);
     put(C.amount, (amountIn === '' ? '' : (Number(amountIn) || amountIn)));
+    if (C.fuSched >= 0) {
+      var ed = row[C.date];
+      put(C.fuSched, _leadFollowupText((ed instanceof Date && !isNaN(ed.getTime())) ? _fmtDate(ed, Session.getScriptTimeZone() || 'Asia/Kolkata', 'yyyy-MM-dd') : String(ed || '').trim().slice(0, 10),
+        _leadFollowups(C.followups >= 0 ? row[C.followups] : '')));
+    }
     sh.getRange(rowNum, 1, 1, ncol).setValues([row]);
 
     _appendLog(by, '', 'EDIT_LEAD', person + ' #' + slNo + ' · ' + customer + (contact ? ' · ' + contact : ''));
@@ -6313,7 +6341,7 @@ function handleLeagueSaveConfig(body) {
     // Admin-adjustable point weights. Merge any provided keys over the stored map
     // (validated against the known criteria; values rounded to whole points).
     if (body && body.points && typeof body.points === 'object') {
-      var POINT_KEYS = ['salesConv','review','happyCalling','leadConv','leadBooked','leadCompleted','teleConv','teleConvReview','followupMissed','timingPenalty','dressCode','targetWeek','overdueDelivery','pendingWon','misOpen','leadLost'];
+      var POINT_KEYS = ['salesConv','review','happyCalling','leadConv','leadBooked','leadCompleted','teleConv','teleConvReview','followupMissed','timingPenalty','dressCode','targetWeek','overdueDelivery','pendingWon','misOpen','leadLost','leadFollowup'];
       var pts = {};
       try { pts = JSON.parse(props.getProperty('LEAGUE_POINTS') || '{}') || {}; } catch (e) { pts = {}; }
       POINT_KEYS.forEach(function (k) {
@@ -7583,8 +7611,8 @@ function _timeCellStr(v, disp) {
 // If it doesn't, the app marks it LOST and, for leads added from 1 Dec 2026
 // (LEAD_RULE_FROM), deducts league points from that salesperson on the day it
 // goes Lost (leads added earlier carry no deduction). A Lost lead can be reset within 7 days of going Lost —
-// that restarts its 30-day clock; after 7 days it is removed from the register
-// view (the row stays in the sheet as a record of the deduction). The lifecycle
+// that restarts its 30-day clock; after 7 days it simply stays Lost (it is never
+// removed; only an admin can still reset it). The lifecycle
 // itself is computed in the app (it needs the order book to see conversions);
 // the backend only records reset dates in the RESETS column.
 var LEAD_RULE_FROM        = '2026-12-01';   // only leads added on/after this date cost points when Lost
@@ -7650,7 +7678,7 @@ function handleResetLead(body) {
       var lostOn  = _isoAddDays(start, LEAD_CONVERT_DAYS + 1);
       var resetBy = _isoAddDays(lostOn > LEAD_LOST_MARK_FROM ? lostOn : LEAD_LOST_MARK_FROM, LEAD_RESET_GRACE_DAYS);
       if (today < lostOn)  return { ok: false, error: 'This lead is not Lost yet — it can be reset only after its 30 days run out.' };
-      if (today > resetBy) return { ok: false, error: 'This lead was Lost for more than 7 days and has been removed — it can no longer be reset.' };
+      if (today > resetBy) return { ok: false, error: 'This lead has been Lost for more than 7 days — it stays Lost. Only an admin can reset it now.' };
     }
     if (list.indexOf(today) < 0) list.push(today);
     var cell = sh.getRange(target + 2, C.resets + 1);
@@ -7664,4 +7692,192 @@ function handleResetLead(body) {
   } finally {
     if (haveLock) { try { lock.releaseLock(); } catch (e) {} }
   }
+}
+
+// ─── LEAD FOLLOW-UPS ──────────────────────────────────────────────────────────
+// Every lead added on/after LEAD_FOLLOWUP_FROM gets four follow-up dates at once:
+// the 1st within 3 days of adding it, the 2nd within 7 days of the 1st, the 3rd
+// within 10 days of the 2nd and the 4th within 10 days of the 3rd. A follow-up done
+// early moves the later dates (they count from the day it was done); after a missed
+// one the next date counts from the missed due date. A date that passes without an
+// update is missed for good: it can't be filled in later. The league effects
+// (−2 per miss, no conversion points) are worked out in the app, which has the
+// order book. Mirrors leadFollowupPlan() in the app.
+//
+// Each lead's follow-ups are stored in its own row, in the FOLLOWUPS column, as a
+// JSON list of { stage, date, time, mode, outcome, remarks, next, shots:[fileId],
+// by, ref }. Stages 1–4 are the scheduled ones; 5+ are extra follow-ups.
+// Screenshots are private Drive files, served only through handleFollowupShot.
+var LEAD_FOLLOWUP_FROM   = '2026-12-28';
+var LEAD_FOLLOWUP_GAPS   = [3, 7, 10, 10];
+var LEAD_FOLLOWUP_FOLDER = '4S Lead Follow-up Screenshots';
+var LEAD_FOLLOWUP_MAX_SHOTS = 3;
+
+function _leadFollowups(v) {
+  try {
+    var a = JSON.parse(String(v == null ? '' : v) || '[]');
+    return Array.isArray(a) ? a.filter(function (f) { return f && Number(f.stage) > 0; }) : [];
+  } catch (e) { return []; }
+}
+
+// The four stages of a lead: [{ stage, due, date|'' }], or [] when the lead has no
+// follow-up schedule (no date, or added before the rule).
+function _leadFollowupStages(leadDate, list) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(leadDate || '')) || leadDate < LEAD_FOLLOWUP_FROM) return [];
+  var prev = leadDate;
+  return LEAD_FOLLOWUP_GAPS.map(function (gap, i) {
+    var due = _isoAddDays(prev, gap);
+    var rec = list.filter(function (f) { return Number(f.stage) === i + 1; })[0];
+    prev = rec ? rec.date : due;
+    return { stage: i + 1, due: due, date: rec ? rec.date : '' };
+  });
+}
+
+// "1: by 2026-12-31 | 2: done 2027-01-05 | …" for the sheet.
+function _leadFollowupText(leadDate, list) {
+  return _leadFollowupStages(leadDate, list).map(function (s) {
+    return s.stage + ': ' + (s.date ? 'done ' + s.date : 'by ' + s.due);
+  }).join(' | ');
+}
+
+// Make sure a leads tab has the two follow-up columns; returns the column map.
+function _ensureLeadFollowupCols(sh) {
+  var C = _leadCols(sh);
+  function add(title) {
+    var c = Math.max(1, sh.getLastColumn()) + 1;
+    if (c > sh.getMaxColumns()) sh.insertColumnAfter(c - 1);
+    sh.getRange(1, c).setValue(title);
+    try { sh.getRange(1, c).setFontWeight('bold'); } catch (e) {}
+  }
+  if (C.followups >= 0 && C.fuSched >= 0) return C;
+  if (C.followups < 0) add('FOLLOWUPS');
+  if (C.fuSched < 0) add('FOLLOWUP SCHEDULE');
+  return _leadCols(sh);
+}
+
+function _leadFollowupFolder() {
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('LEAD_FOLLOWUP_FOLDER_ID');
+  if (id) { try { var f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) {} }
+  var made = DriveApp.createFolder(LEAD_FOLLOWUP_FOLDER);
+  props.setProperty('LEAD_FOLLOWUP_FOLDER_ID', made.getId());
+  return made;
+}
+
+// Record a follow-up on a lead. A salesperson may update only their own leads; an
+// admin any. The date is always today (server time). `stage` is the scheduled stage
+// being updated, or 0 for an extra follow-up (all four are over, or the lead has no
+// schedule). `ref` identifies this submission, so a network retry is stored once.
+function handleAddLeadFollowup(body) {
+  var str = function (k, n) { return String((body && body[k]) || '').trim().slice(0, n); };
+  var person = str('salesPerson', 60).toUpperCase(), slNo = str('slNo', 20), by = str('by', 80);
+  var stage = Number(body && body.stage) || 0, ref = str('ref', 60), remarks = str('remarks', 1000);
+  if (!slNo) return { ok: false, error: 'Missing lead reference (SL NO).' };
+  if (!remarks) return { ok: false, error: 'Write the remarks of the follow-up.' };
+  var authErr = _leadsAuthError(by, person, 'update');
+  if (authErr) return { ok: false, error: authErr };
+
+  var tz = Session.getScriptTimeZone() || 'Asia/Kolkata';
+  // Find the lead's row. SL NOs may be blank or repeated in older tabs, so the
+  // contact, customer and date sent by the app pick the right one.
+  function locate(sh, C) {
+    var last = sh.getLastRow();
+    if (last < 2) return null;
+    var vals = sh.getRange(2, 1, last - 1, Math.max(C.ncol, LEADS_HEADERS.length)).getValues();
+    var best = null, bestScore = 0;
+    vals.forEach(function (r, i) {
+      var d = r[C.date];
+      var date = (d instanceof Date && !isNaN(d.getTime())) ? _fmtDate(d, tz, 'yyyy-MM-dd') : String(d || '').trim().slice(0, 10);
+      var sl = String(r[C.sl] == null ? '' : r[C.sl]).trim();
+      var same = String(r[C.contact] || '').trim() === str('contact', 60) && String(r[C.customer] || '').trim() === str('customer', 200) && date === str('leadDate', 10);
+      var score = (sl === slNo ? 1 : 0) + (same ? 2 : 0);
+      if (sl !== slNo && sl !== '') score = 0;
+      if (score > bestScore) { bestScore = score; best = { row: i + 2, date: date, customer: String(r[C.customer] || '').trim(), list: _leadFollowups(C.followups >= 0 ? r[C.followups] : '') }; }
+    });
+    return best;
+  }
+  function already(list) { return !!ref && list.some(function (f) { return f.ref === ref; }); }
+
+  var sh = _leadsSheet(person, false);
+  if (!sh) return { ok: false, error: 'No leads sheet for ' + person };
+  var pre = locate(sh, _leadCols(sh));
+  if (!pre) return { ok: false, error: 'Lead #' + slNo + ' not found for ' + person };
+  if (already(pre.list)) return { ok: true, duplicate: true, slNo: slNo, scriptVersion: SCRIPT_VERSION };
+
+  // Screenshots first, outside the lock. If Drive refuses, the follow-up is still
+  // saved — a missing picture must never cost the salesperson a missed follow-up.
+  var files = [], shotError = '';
+  var shots = (body && Array.isArray(body.shots)) ? body.shots.slice(0, LEAD_FOLLOWUP_MAX_SHOTS) : [];
+  if (shots.length) {
+    try {
+      var folder = _leadFollowupFolder();
+      shots.forEach(function (u, i) {
+        var m = String(u || '').match(/^data:image\/jpeg;base64,([A-Za-z0-9+\/=]+)$/);
+        if (!m || m[1].length > 3000000) { shotError = 'A screenshot was not a valid picture and was left out.'; return; }
+        files.push(folder.createFile(Utilities.newBlob(Utilities.base64Decode(m[1]), 'image/jpeg',
+          person + '-' + slNo + '-' + _fmtDate(new Date(), 'Asia/Kolkata', 'yyyyMMdd-HHmmss') + '-' + (i + 1) + '.jpg')));
+      });
+    } catch (e) { shotError = 'Screenshots could not be stored: ' + e.message; }
+  }
+  function fail(msg) { files.forEach(function (f) { try { f.setTrashed(true); } catch (e) {} }); return { ok: false, error: msg }; }
+
+  var lock = LockService.getScriptLock();
+  var haveLock = false;
+  try { haveLock = lock.tryLock(15000); } catch (e) {}
+  if (!haveLock) return fail('The server is busy — please try again.');
+  try {
+    var C = _ensureLeadFollowupCols(sh);
+    var hit = locate(sh, C);
+    if (!hit) return fail('Lead #' + slNo + ' not found for ' + person);
+    if (already(hit.list)) { fail(''); return { ok: true, duplicate: true, slNo: slNo, scriptVersion: SCRIPT_VERSION }; }
+    var now = new Date();
+    var today = _fmtDate(now, 'Asia/Kolkata', 'yyyy-MM-dd');
+    var stages = _leadFollowupStages(hit.date, hit.list);
+    var cur = stages.filter(function (s) { return !s.date && today <= s.due; })[0] || null;
+    if (stage) {
+      var st = stages[stage - 1];
+      if (!st) return fail('This lead has no follow-up ' + stage + '.');
+      if (st.date) return fail('Follow-up ' + stage + ' is already updated.');
+      if (today > st.due) return fail('Follow-up ' + stage + ' was missed on ' + st.due + ' — it can no longer be updated.');
+      if (!cur || cur.stage !== stage) return fail('Update follow-up ' + (cur ? cur.stage : '') + ' first.');
+    } else {
+      if (cur) return fail('Follow-up ' + cur.stage + ' is still open — update that one.');
+      stage = hit.list.reduce(function (m, f) { return Math.max(m, Number(f.stage) || 0); }, LEAD_FOLLOWUP_GAPS.length) + 1;
+    }
+    var next = str('next', 10);
+    var rec = { stage: stage, date: today, time: _fmtDate(now, 'Asia/Kolkata', 'hh:mm a'),
+      mode: str('mode', 30), outcome: str('outcome', 40), remarks: remarks,
+      next: /^\d{4}-\d{2}-\d{2}$/.test(next) ? next : '',
+      shots: files.map(function (f) { return f.getId(); }), by: String((body && body.authName) || by), ref: ref };
+    var list = hit.list.concat([rec]);
+    var json = JSON.stringify(list);
+    if (json.length > 45000) return fail('This lead already has too many follow-ups recorded.');
+    sh.getRange(hit.row, C.followups + 1).setValue(json);
+    sh.getRange(hit.row, C.fuSched + 1).setValue(_leadFollowupText(hit.date, list));
+    _appendLog(by, '', 'LEAD_FOLLOWUP', person + ' #' + slNo + (hit.customer ? ' · ' + hit.customer : '') + ' · follow-up ' + stage);
+    return { ok: true, slNo: slNo, stage: stage, shotError: shotError, scriptVersion: SCRIPT_VERSION };
+  } catch (e) {
+    return fail(e.message);
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
+  }
+}
+
+// One follow-up screenshot as a data URL. Only for the lead's own salesperson and
+// admin / manager (and the view-only login), and only for a file that is recorded
+// on one of that person's leads.
+function handleFollowupShot(p) {
+  var person = String((p && p.person) || '').trim().toUpperCase();
+  var id = String((p && p.id) || '').trim();
+  if (!person || !/^[\w-]{10,}$/.test(id)) return { ok: false, error: 'Missing screenshot reference.' };
+  if (_lookupRole(p.by) === 'sales' && _leadsPersonForUser(p.by) !== person)
+    return { ok: false, error: 'You can only see the screenshots of your own leads.' };
+  var sh = _leadsSheet(person, false);
+  var C = sh ? _leadCols(sh) : null;
+  var last = sh ? sh.getLastRow() : 0;
+  var known = !!C && C.followups >= 0 && last >= 2 && sh.getRange(2, C.followups + 1, last - 1, 1).getValues().some(function (r) {
+    return _leadFollowups(r[0]).some(function (f) { return (f.shots || []).indexOf(id) >= 0; });
+  });
+  if (!known) return { ok: false, error: 'Screenshot not found.' };
+  return { ok: true, data: 'data:image/jpeg;base64,' + Utilities.base64Encode(DriveApp.getFileById(id).getBlob().getBytes()) };
 }
