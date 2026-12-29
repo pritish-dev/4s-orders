@@ -104,6 +104,9 @@ button{font-family:'Inter',system-ui,sans-serif;cursor:pointer}
 @keyframes blink{50%{opacity:0}}
 @keyframes popIn{0%{opacity:0;transform:scale(.8) translateY(12px)}60%{transform:scale(1.03) translateY(0)}100%{opacity:1;transform:scale(1) translateY(0)}}
 @keyframes confettiFall{0%{opacity:0;transform:translateY(-14px) rotate(0deg)}10%{opacity:1}100%{opacity:0;transform:translateY(230px) rotate(320deg)}}
+@keyframes tickerRun{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+.ticker-track{display:inline-flex;white-space:nowrap;animation:tickerRun linear infinite;will-change:transform}
+@media (prefers-reduced-motion:reduce){.ticker-track{animation:none}.ticker-track [aria-hidden]{display:none}.ticker-win{overflow-x:auto!important}}
 @keyframes cheerPop{0%{transform:scale(.4);opacity:0}50%{transform:scale(1.15)}100%{transform:scale(1);opacity:1}}
 .screen{flex:1;display:flex;flex-direction:column;overflow:hidden;animation:fadeIn .18s ease}
 .scroll{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
@@ -3551,7 +3554,13 @@ function buildCustomerEvents(orders, opts){
     if(!(ph && ph.length>=10)) return;
     const iso = _toISO(od.date) || '';
     const prev = byPhone.get(ph);
-    if(!prev || iso > (prev._iso||'')) byPhone.set(ph, Object.assign({}, od, { _iso: iso }));
+    // The latest order wins, but a birthday / anniversary recorded only on another
+    // order for the same phone is kept.
+    const newer = !prev || iso > (prev._iso||'');
+    const top = newer ? od : prev, other = newer ? prev : od;
+    byPhone.set(ph, Object.assign({}, top, { _iso: newer ? iso : prev._iso,
+      dob: dmFmt(top.dob) ? top.dob : ((other && other.dob) || ''),
+      anniversary: dmFmt(top.anniversary) ? top.anniversary : ((other && other.anniversary) || '') }));
   });
   const evs = [];
   byPhone.forEach((od, ph)=>{
@@ -3773,6 +3782,56 @@ function empBirthdayLabel(dm){
   const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   return Number(p.d) + ' ' + (MON[Number(p.m)-1] || '');
 }
+// The "4sinteriors" row in Employee Details is the store itself, not a person:
+// its day is the ANNIVERSARY of the franchise, which started on 29 December 2022.
+const STORE_START = { dm:'29/12', year:2022, label:'29 December 2022' };
+function isStoreEntry(emp){ return /^4sinteriors?$/.test(String((emp && emp.name) || '').toLowerCase().replace(/[^a-z0-9]/g,'')); }
+function nthLabel(n){
+  const t = n % 100, u = n % 10;
+  return n + ((t>=11 && t<=13) ? 'th' : u===1 ? 'st' : u===2 ? 'nd' : u===3 ? 'rd' : 'th');
+}
+// The next occasions of one Employee Details row, soonest first:
+//   store → the franchise anniversary; a person → their birthday, and their work
+//   anniversary (from DATE of JOINING, once a full year is complete).
+// Each: { type:'store'|'birthday'|'work', emp, dm, days, iso, years }
+function teamOccasionsOf(emp){
+  if (!emp) return [];
+  const mk = (type, dm, startYear) => {
+    const nx = empNextBirthday(dm); if (!nx) return null;
+    return { type, emp, dm: dmFmt(dm), days: nx.days, iso: nx.iso, years: startYear ? Number(nx.iso.slice(0,4)) - startYear : 0 };
+  };
+  if (isStoreEntry(emp)) return [mk('store', STORE_START.dm, STORE_START.year)];
+  const out = [mk('birthday', emp.dob)];
+  const j = String(emp.doj||'').match(/^(\d{1,2}) ([A-Za-z]{3}) (\d{4})$/);   // backend sends "dd MMM yyyy"
+  if (j) {
+    const m = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(j[2].toLowerCase()) + 1;
+    const w = m ? mk('work', j[1] + '/' + m, Number(j[3])) : null;
+    if (w && w.years >= 1) out.push(w);
+  }
+  return out.filter(Boolean).sort((a,b)=> a.days - b.days);
+}
+// Everything the team celebrates today — the store's own anniversary first.
+function teamOccasionsToday(employees){
+  const rank = { store:0, birthday:1, work:2 };
+  return (employees||[]).reduce((l,e)=> l.concat(teamOccasionsOf(e)), []).filter(x=>x.days===0)
+    .sort((a,b)=> rank[a.type]-rank[b.type]);
+}
+// The franchise-anniversary wish, sent from the "4sinteriors" row.
+function storeAnniversaryMessage(years, senderName){
+  return 'Dear Team 4S Interiors,\n\n' +
+    'Happy ' + nthLabel(years) + ' Anniversary to us! 🎉🎊🏆\n\n' +
+    'On ' + STORE_START.label + ' we started our franchise journey with Interio by Godrej. ' +
+    years + ' year' + (years===1?'':'s') + ' later, we are proud of every home we have helped furnish, every customer who trusted us, and every team member who made it possible. ' +
+    'Thank you for being a part of this journey — here is to many more milestones together! 🥳\n\n' +
+    'Warm wishes,\n' + (String(senderName||'').trim() || 'Team 4S Interiors') + '\n4S Interiors · interio by godrej, patia';
+}
+function workAnniversaryMessage(emp, years, senderName){
+  const first = String((emp && emp.name) || '').trim().split(/\s+/)[0] || 'there';
+  return 'Dear ' + first + ',\n\n' +
+    'Congratulations on completing ' + years + ' year' + (years===1?'':'s') + ' with Team 4S! 🎉👏\n\n' +
+    'Thank you for your dedication and hard work. We are glad to have you with us and look forward to many more years together. 🥳\n\n' +
+    'Warm wishes,\n' + (String(senderName||'').trim() || 'Team 4S Interiors') + '\n4S Interiors · interio by godrej, patia';
+}
 // The pre-customised birthday wish sent to an employee on WhatsApp.
 function employeeBirthdayMessage(emp, senderName){
   const first = String((emp && emp.name) || '').trim().split(/\s+/)[0] || 'there';
@@ -3783,9 +3842,16 @@ function employeeBirthdayMessage(emp, senderName){
     'Have a wonderful day and a fantastic year ahead! 🥳\n\n' +
     'Warm wishes,\n' + (String(senderName||'').trim() || 'Team 4S Interiors') + '\n4S Interiors · interio by godrej, patia';
 }
-function openEmployeeBirthdayWA(emp, senderName){
+// Opens WhatsApp with the wish that fits: the store's franchise anniversary, a work
+// anniversary when that is what falls today, otherwise the birthday wish.
+function openEmployeeWishWA(emp, senderName){
   const ph = _normPhone(emp && emp.phone);
-  const url = 'https://wa.me/' + (ph ? '91'+ph : '') + '?text=' + encodeURIComponent(employeeBirthdayMessage(emp, senderName));
+  const occ = teamOccasionsOf(emp), today = occ.filter(x=>x.days===0);
+  const work = today.some(x=>x.type==='birthday') ? null : today.find(x=>x.type==='work');
+  const text = isStoreEntry(emp) ? storeAnniversaryMessage(occ[0].years, senderName)
+    : work ? workAnniversaryMessage(emp, work.years, senderName)
+    : employeeBirthdayMessage(emp, senderName);
+  const url = 'https://wa.me/' + (ph ? '91'+ph : '') + '?text=' + encodeURIComponent(text);
   try { window.open(url, '_blank'); } catch(e) {}
 }
 
@@ -3872,12 +3938,14 @@ function buildNotifications(orders, mis, user, employees, leads) {
   });
   // 4) Customer birthday / anniversary falling in the CURRENT month — a nudge to
   // open My Customers and send them a wish (and, once ever, the special-month
-  // offer). Scoped to the logged-in salesperson's own customers so nobody is
-  // nudged about someone else's; a manager still only gets their own to keep the
-  // list focused.
+  // offer). The logged-in salesperson's own customers are listed all month; on the
+  // day itself EVERYONE is told, whoever's customer it is.
   const meName = String((user && user.name) || '').trim();
-  if (meName) {
-    buildCustomerEvents(orders, { salesExec: meName }).forEach(ev => {
+  {
+    const mine = new Set((meName ? buildCustomerEvents(orders, { salesExec: meName }) : []).map(ev => ev.phone));
+    buildCustomerEvents(orders, { all: true }).forEach(ev => {
+      const own = mine.has(ev.phone);
+      if (!own && ev.days !== 0) return;
       const occLc = ev.occasion.toLowerCase();
       const whenTxt = ev.days === 0 ? ' is today!'
         : (ev.days > 0 ? ' in ' + ev.days + ' day' + (ev.days > 1 ? 's' : '')
@@ -3886,22 +3954,26 @@ function buildNotifications(orders, mis, user, employees, leads) {
         id: 'occ|' + ev.occasion + '|' + ev.phone + '|' + ev.dm,
         kind: 'occasion', tone: ev.days === 0 ? 'green' : 'warn', orderNo: ev.orderNo || '', order: ev.order || null,
         title: (ev.occasion === 'Birthday' ? '🎂 ' : '💍 ') + (ev.customer || 'A customer') + "'s " + occLc + whenTxt,
-        body: (ev.days === 0 ? 'Send them a wish' : 'Offer valid this month') + ' from My Customers' + (ev.phone ? ' · ' + ev.phone : ''),
+        body: (own ? (ev.days === 0 ? 'Send them a wish' : 'Offer valid this month') + ' from My Customers'
+                   : (ev.salesExec ? ev.salesExec + "'s customer" : 'Store customer')) + (ev.phone ? ' · ' + ev.phone : ''),
         sortDate: ev.iso,
       });
     });
   }
-  // 5) 4S team birthdays (OPS "Employee Details") — today's birthdays, for
-  // everyone on the team, with a nudge to send the WhatsApp wish from Me › 4S Employees.
-  (employees||[]).forEach(emp => {
-    const nb = empNextBirthday(emp && emp.dob);
-    if (!nb || nb.days !== 0) return;
+  // 5) Today's team occasions (OPS "Employee Details") — birthdays, work
+  // anniversaries and the store's own franchise anniversary — for everyone on the
+  // team, with a nudge to send the WhatsApp wish from Me › 4S Employees.
+  teamOccasionsToday(employees).forEach(({ type, emp, iso, years }) => {
+    const name = emp.name || 'A team member';
     out.push({
-      id: 'empbday|' + String(emp.name||'') + '|' + (emp.phone||'') + '|' + nb.iso,
+      id: (type === 'store' ? 'storeanniv|' : type === 'work' ? 'empwork|' : 'empbday|') + String(emp.name||'') + '|' + (emp.phone||'') + '|' + iso,
       kind: 'empbday', tone: 'green', orderNo: '', order: null,
-      title: '🎂 ' + (emp.name || 'A team member') + "'s birthday is today!",
-      body: (emp.role ? emp.role + ' · ' : '') + 'Send a WhatsApp wish from Me › 4S Employees',
-      sortDate: nb.iso,
+      title: type === 'store' ? '🏆 Happy ' + nthLabel(years) + ' Anniversary, 4S Interiors!'
+        : type === 'work' ? '🎉 ' + name + ' completes ' + years + ' year' + (years === 1 ? '' : 's') + ' with 4S today!'
+        : '🎂 ' + name + "'s birthday is today!",
+      body: type === 'store' ? 'Our franchise journey started on ' + STORE_START.label + ' · Share the wish from Me › 4S Employees'
+        : (emp.role ? emp.role + ' · ' : '') + 'Send a WhatsApp wish from Me › 4S Employees',
+      sortDate: iso,
     });
   });
   // Overdue first, then follow-ups, then soonest; committed notices interleave by date.
@@ -8392,8 +8464,8 @@ function CustomerEventCard({ev, offerSent, onWish, onOffer, showWish, showOffer}
 }
 
 // Shared hook: the upcoming birthday/anniversary events for the current view.
-// `showAll` (managers only) widens the scope from the logged-in salesperson's own
-// customers to everyone's; the events refresh whenever the order book changes.
+// `showAll` widens the scope from the logged-in salesperson's own customers to
+// everyone's (open to the whole team); the events refresh whenever the order book changes.
 function useCustomerEvents(ctx, showAll){
   const { orders, user } = ctx;
   const senderName = String(user?.name||'').trim();
@@ -8413,9 +8485,14 @@ function MyCustomerScreen({ctx}){
     const ok = await doResetOffersSent();
     if (ok) loadOffersSent();
   };
-  const [showAll,setShowAll] = useState(isManager);
+  // Everybody sees everybody's customers; the toggle narrows it to one's own.
+  const [showAll,setShowAll] = useState(true);
   useEffect(()=>{ loadOrders({silent:true}); loadOffersSent(); },[]);
   const events = useCustomerEvents(ctx, showAll);
+  // The one-time offer stays with the customer's own salesperson (or a manager),
+  // because sending it locks it for everyone else.
+  const ownEvents = useCustomerEvents(ctx, false);
+  const ownPhones = React.useMemo(()=> new Set(senderName ? ownEvents.map(e=>e.phone) : []), [ownEvents, senderName]);
   const todayCount = events.filter(e=>e.days===0).length;
 
   const wish = ev => _openWhatsApp(ev.phone, customerWishMessage(ev.occasion, ev.customer, senderName));
@@ -8433,7 +8510,7 @@ function MyCustomerScreen({ctx}){
           <button onClick={()=>{loadOrders();loadOffersSent();}} title="Refresh" style={{width:32,height:32,borderRadius:6,background:'rgba(255,255,255,.14)',border:'1px solid rgba(255,255,255,.25)',display:'flex',alignItems:'center',justifyContent:'center',cursor:'pointer',flexShrink:0}}>{Icon.refresh('#fff',15)}</button>
         </div>
         <div style={{fontSize:11,opacity:.85,marginTop:8}}>Customers with a birthday or anniversary this month{showAll?' · all salespeople':(senderName?' · '+senderName:'')}.</div>
-        {isManager && (
+        {(
           <div style={{display:'flex',gap:6,marginTop:10}}>
             <button onClick={()=>setShowAll(false)} style={{flex:1,padding:'7px 10px',borderRadius:99,border:`1.5px solid ${!showAll?'#fff':'rgba(255,255,255,.3)'}`,background:!showAll?'#fff':'rgba(255,255,255,.08)',color:!showAll?'#0e5c4f':'#fff',fontSize:12,fontWeight:800,cursor:'pointer'}}>My customers</button>
             <button onClick={()=>setShowAll(true)} style={{flex:1,padding:'7px 10px',borderRadius:99,border:`1.5px solid ${showAll?'#fff':'rgba(255,255,255,.3)'}`,background:showAll?'#fff':'rgba(255,255,255,.08)',color:showAll?'#0e5c4f':'#fff',fontSize:12,fontWeight:800,cursor:'pointer'}}>All customers</button>
@@ -8456,7 +8533,7 @@ function MyCustomerScreen({ctx}){
         <div style={{padding:'8px 16px 4px',fontSize:10,fontWeight:800,color:T.ink4,letterSpacing:1,textTransform:'uppercase'}}>🎁 Offer Zone · wish &amp; special-month offer</div>
         {events.length>0 && (
           <div style={{margin:'2px 16px 6px',padding:'9px 12px',background:T.greenSoft,border:`1px solid ${T.greenLine||T.line}`,borderRadius:8,fontSize:11,color:T.ink3,lineHeight:1.5}}>
-            <b style={{color:T.ink2}}>Wish</b> sends a greeting · <b style={{color:T.ink2}}>Offer</b> sends the one-time special offer, valid all through the customer's birthday / anniversary month. The offer can be sent just once per customer per occasion each year — once sent it locks on every device, for every salesperson, so nobody sends a duplicate.
+            <b style={{color:T.ink2}}>Wish</b> sends a greeting · <b style={{color:T.ink2}}>Offer</b> sends the one-time special offer, valid all through the customer's birthday / anniversary month. The offer can be sent just once per customer per occasion each year — once sent it locks on every device, for every salesperson, so nobody sends a duplicate.{!isManager&&showAll?' For another salesperson\'s customer you can send a wish; the offer is theirs to send.':''}
           </div>
         )}
         {isAdmin && (
@@ -8475,7 +8552,7 @@ function MyCustomerScreen({ctx}){
               <div style={{fontSize:12,color:T.ink4,marginTop:3}}>They appear here automatically for their birthday / anniversary month — captured from the customer profile on each order.</div>
             </div>
           ) : events.map((ev,i)=>(
-            <CustomerEventCard key={ev.occasion+'|'+ev.phone+'|'+i} ev={ev} offerSent={!!(offersSent&&offersSent[offerKeyFor(ev)])} onWish={wish} onOffer={offer} showWish={true} showOffer={true}/>
+            <CustomerEventCard key={ev.occasion+'|'+ev.phone+'|'+i} ev={ev} offerSent={!!(offersSent&&offersSent[offerKeyFor(ev)])} onWish={wish} onOffer={offer} showWish={true} showOffer={isManager||ownPhones.has(ev.phone)}/>
           ))}
         </div>
         <div style={{height:28}}/>
@@ -11775,6 +11852,37 @@ function OfferZoneScreen({ctx}) {
   );
 }
 
+// Running ticker on Home: everything being celebrated TODAY — the store's
+// anniversary, team birthdays / work anniversaries, and every customer's birthday /
+// anniversary. Renders nothing on a day without an occasion.
+function OccasionTicker({employees, custEvents, nav}) {
+  const items = teamOccasionsToday(employees).map(({type, emp, years})=>({
+    to:'employees',
+    text: type==='store' ? '🏆 Happy '+nthLabel(years)+' Anniversary, 4S Interiors! Our franchise journey began on '+STORE_START.label+' 🎊'
+      : type==='work' ? '🎉 Congratulations '+emp.name+' on '+years+' year'+(years===1?'':'s')+' with Team 4S!'
+      : '🎂 Happy Birthday '+emp.name+'! 🎈',
+  })).concat((custEvents||[]).filter(e=>e.days===0).map(e=>({
+    to:'mycustomers',
+    text:(e.occasion==='Birthday'?'🎂 ':'💍 ')+(e.customer||'A customer')+"'s "+(e.occasion==='Birthday'?'birthday':'marriage anniversary')+' today'+(e.salesExec?' ('+e.salesExec+"'s customer)":''),
+  })));
+  if (!items.length) return null;
+  // Short lists are repeated so one half of the track always overfills the window.
+  const chars = items.reduce((s,x)=>s+x.text.length+6,0);
+  const reps = Math.max(1, Math.ceil(90/chars));
+  const half = hidden => (
+    <div aria-hidden={hidden||undefined} style={{display:'inline-flex',flexShrink:0}}>
+      {Array.from({length:reps}).map((_,k)=> items.map((x,i)=>(
+        <span key={k+'-'+i} aria-hidden={k>0||undefined} onClick={()=>nav(x.to)} style={{padding:'9px 22px',fontSize:12.5,fontWeight:700,cursor:'pointer'}}>{x.text}</span>
+      )))}
+    </div>
+  );
+  return (
+    <div className="ticker-win" style={{margin:'2px 18px 8px',borderRadius:8,overflow:'hidden',background:'linear-gradient(90deg,#be185d 0%,#7c3aed 100%)',color:'#fff'}}>
+      <div className="ticker-track" style={{animationDuration:Math.max(12,Math.round(chars*reps*0.13))+'s'}}>{half(false)}{half(true)}</div>
+    </div>
+  );
+}
+
 function HomeScreen({ctx}) {
   const {user,orders,syncedAt,priceItems,priceSyncError,nav,loadOrders,syncPriceList,loading,unreadCount,loadMis} = ctx;
   const role        = normRole(user?.role);
@@ -11797,8 +11905,7 @@ function HomeScreen({ctx}) {
     list.forEach(l=>{ const lc=leadLifecycle(l, pd, today); if(lc.status==='lost'){ if(!lc.expired) lost++; } else if(lc.tracked&&lc.status==='open'&&lc.daysLeft<=7) due++; });
     return [myFollowups.length?('📞 '+myFollowups.length+' follow-up'+(myFollowups.length===1?'':'s')+' today'):'', lost?('⚠ '+lost+' lost — reset'):'', due?('⏳ '+due+' due ≤7d'):''].filter(Boolean).join(' · ');
   },[ctx.leads, orders, myLeadKey, myFollowups]);
-  const custScope  = hasManagerAccess(user) ? {all:true} : {salesExec:user?.name||''};
-  const custEvs    = buildCustomerEvents(orders, custScope);
+  const custEvs    = buildCustomerEvents(orders, {all:true});   // everyone sees everybody's customers
   const custToday  = custEvs.filter(e=>e.days===0).length;
   const dueTotal   = (orders||[]).filter(o=>o&&o.status!=='draft'&&!isCancelled(o)).reduce((s,o)=>s+orderReceived(o).balance,0);
   const openSvc    = orders.filter(o=>o.serviceFlag&&!/resolved/i.test(o.serviceStatus||'')).length;
@@ -11846,6 +11953,7 @@ function HomeScreen({ctx}) {
             <div style={{width:42,height:42,borderRadius:6,background:T.green,color:'#fff',display:'flex',alignItems:'center',justifyContent:'center',fontFamily:T.mono,fontSize:16,fontWeight:700}}>{(user?.name||'?').slice(0,2).toUpperCase()}</div>
           </div>
         </div>
+        <OccasionTicker employees={ctx.employees} custEvents={custEvs} nav={nav}/>
         <div style={{display:'grid',gridTemplateColumns:'1.2fr 1fr 1fr',gap:8,padding:'8px 18px 12px'}}>
           {[{label:'TODAY',val:String(todayOrders.length),sub:'orders',tone:'green'},{label:'PEND WON',val:String(pendingWON),sub:'awaiting',tone:'warn'},{label:'M.T.D.',val:'₹'+(mtd>99999?(mtd/100000).toFixed(1)+'L':mtd.toLocaleString('en-IN')),sub:'booked',tone:'ink'}].map(s=>(
             <div key={s.label} style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:6,padding:'10px 11px',position:'relative',overflow:'hidden'}}>
@@ -16891,9 +16999,9 @@ function SSDeptCard({ dept, showToast }) {
 function EmployeesScreen({ctx}) {
   const { nav, user, employees, employeesLoading, loadEmployees } = ctx;
   useEffect(()=>{ loadEmployees(); },[]);
-  const list = (employees||[]).map(e=>({ e, nb: empNextBirthday(e.dob) }))
-    .sort((a,b)=> (a.nb?a.nb.days:9999) - (b.nb?b.nb.days:9999) || String(a.e.name).localeCompare(String(b.e.name)));
-  const todayCount = list.filter(x=>x.nb && x.nb.days===0).length;
+  const list = (employees||[]).map(e=>({ e, occ: teamOccasionsOf(e) }))
+    .sort((a,b)=> (a.occ[0]?a.occ[0].days:9999) - (b.occ[0]?b.occ[0].days:9999) || String(a.e.name).localeCompare(String(b.e.name)));
+  const todayCount = teamOccasionsToday(employees).length;
   const sender = (user && user.name) || '';
   return (
     <div className="screen">
@@ -16901,7 +17009,7 @@ function EmployeesScreen({ctx}) {
         <div style={{display:'flex', alignItems:'center', gap:8, padding:'12px 14px 12px'}}>
           <button onClick={()=>nav('settings')} title="Back" style={{width:32, height:32, flexShrink:0, borderRadius:6, background:'#fff', border:`1px solid ${T.line}`, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer'}}>{Icon.back()}</button>
           <div style={{flex:1, minWidth:0}}>
-            <div style={{fontSize:11, color:T.ink4, fontFamily:T.mono, letterSpacing:1}}>TEAM · BIRTHDAYS</div>
+            <div style={{fontSize:11, color:T.ink4, fontFamily:T.mono, letterSpacing:1}}>TEAM · BIRTHDAYS &amp; ANNIVERSARIES</div>
             <div style={{fontSize:20, fontWeight:800, letterSpacing:-0.5}}>4S Employees</div>
           </div>
           <button onClick={()=>loadEmployees()} title="Refresh" style={{width:32,height:32,flexShrink:0,borderRadius:6,background:'#fff',border:`1px solid ${T.line}`,display:'flex',alignItems:'center',justifyContent:'center',cursor:'pointer'}}>{employeesLoading?<Spinner size={14}/>:Icon.refresh(T.ink2,16)}</button>
@@ -16910,7 +17018,7 @@ function EmployeesScreen({ctx}) {
       <div className="scroll" style={{background:T.paper}}>
         {todayCount>0 && (
           <div style={{margin:'14px 18px 0', padding:'10px 12px', background:T.greenSoft, border:`1px solid ${T.greenLine}`, borderRadius:8, fontSize:12.5, color:T.green, fontWeight:700, lineHeight:1.5}}>
-            🎉 {todayCount} birthday{todayCount>1?'s':''} today — tap the WhatsApp button to send a wish.
+            🎉 {todayCount} celebration{todayCount>1?'s':''} today — tap the WhatsApp button to send a wish.
           </div>
         )}
         <div style={{padding:'14px 18px 8px'}}>
@@ -16920,18 +17028,21 @@ function EmployeesScreen({ctx}) {
                 {employeesLoading ? 'Loading…' : 'No employees found in the OPS “Employee Details” tab.'}
               </div>
             )}
-            {list.map(({e, nb}, i)=>{
-              const isToday = nb && nb.days===0;
-              const when = !nb ? 'Birthday not set' : isToday ? 'Today 🎂' : nb.days===1 ? 'Tomorrow' : 'in ' + nb.days + ' days';
+            {list.map(({e, occ}, i)=>{
+              const isToday = occ.some(x=>x.days===0);
+              const lines = occ.map(x=>({ hot: x.days===0,
+                text: (x.type==='store' ? '🏆 ' + nthLabel(x.years) + ' franchise anniversary · ' : x.type==='work' ? '🎉 ' + nthLabel(x.years) + ' work anniversary · ' : '🎂 ')
+                  + empBirthdayLabel(x.dm) + ' · ' + (x.days===0 ? 'Today' : x.days===1 ? 'Tomorrow' : 'in ' + x.days + ' days') }));
+              if (!isStoreEntry(e) && !occ.some(x=>x.type==='birthday')) lines.push({ hot:false, text:'🎂 Birthday not set' });
               return (
                 <div key={i} style={{display:'flex', alignItems:'center', gap:10, padding:'12px 14px', borderBottom: i<list.length-1?`1px solid ${T.line}`:'none', background: isToday?T.greenSoft:'#fff', borderLeft:`3px solid ${isToday?T.green:'transparent'}`}}>
                   <div style={{flex:1, minWidth:0}}>
                     <div style={{fontSize:14, fontWeight:700, color:T.ink, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{e.name}</div>
-                    <div style={{fontSize:11.5, color:isToday?T.green:T.ink3, marginTop:2, fontWeight:isToday?700:500}}>
-                      🎂 {empBirthdayLabel(e.dob) || '—'}{nb ? ' · ' + when : ''}
-                    </div>
+                    {lines.map((l,k)=>(
+                      <div key={k} style={{fontSize:11.5, color:l.hot?T.green:T.ink3, marginTop:2, fontWeight:l.hot?700:500}}>{l.text}</div>
+                    ))}
                   </div>
-                  <button onClick={()=>openEmployeeBirthdayWA(e, sender)} title={'Send birthday wish to '+e.name+' on WhatsApp'}
+                  <button onClick={()=>openEmployeeWishWA(e, sender)} title={'Send a wish to '+e.name+' on WhatsApp'}
                     style={{display:'inline-flex', alignItems:'center', gap:6, height:34, padding:'0 12px', flexShrink:0, borderRadius:7, border:'none', background:'#25d366', color:'#fff', fontSize:12, fontWeight:700, cursor:'pointer'}}>
                     {Icon.whatsapp('#fff',15)}<span>Wish</span>
                   </button>
@@ -17029,7 +17140,7 @@ function NotificationsScreen({ctx}) {
 
   const groups = [
     {kind:'leadfollow', label:'Lead follow-ups due today', icon:<span style={{fontSize:15,lineHeight:'15px'}}>📞</span>, tone:T.bad, soft:T.badSoft||'#fdecec'},
-    {kind:'empbday',  label:'4S team birthdays', icon:<span style={{fontSize:15,lineHeight:'15px'}}>🎂</span>, tone:T.green, soft:T.greenSoft},
+    {kind:'empbday',  label:'4S team birthdays & anniversaries', icon:<span style={{fontSize:15,lineHeight:'15px'}}>🎂</span>, tone:T.green, soft:T.greenSoft},
     {kind:'neworder', label:'New orders placed', icon:<span style={{fontSize:15,lineHeight:'15px'}}>🎉</span>, tone:T.green, soft:T.greenSoft},
     {kind:'occasion', label:'Customer birthdays & anniversaries', icon:<span style={{fontSize:15,lineHeight:'15px'}}>🎂</span>, tone:T.green, soft:T.greenSoft},
     {kind:'overdue',  label:'Overdue deliveries', icon:Icon.clock(T.bad,16), tone:T.bad, soft:T.badSoft||'#fdecec'},
@@ -17380,7 +17491,7 @@ function SettingsScreen({ctx}) {
             <div style={{width:40,height:40,flexShrink:0,borderRadius:9,background:T.green,color:'#fff',display:'flex',alignItems:'center',justifyContent:'center',fontSize:20}}>🎂</div>
             <div style={{flex:1,minWidth:0}}>
               <div style={{fontSize:15,fontWeight:700,letterSpacing:-0.3}}>4S Employees</div>
-              <div style={{fontSize:11.5,color:T.ink3,marginTop:2,lineHeight:1.45}}>{(()=>{ const n=(employees||[]).filter(e=>{const b=empNextBirthday(e.dob); return b&&b.days===0;}).length; return n ? ('🎉 '+n+' birthday'+(n>1?'s':'')+' today — send a wish') : 'Team birthdays · send a WhatsApp wish'; })()}</div>
+              <div style={{fontSize:11.5,color:T.ink3,marginTop:2,lineHeight:1.45}}>{(()=>{ const n=teamOccasionsToday(employees).length; return n ? ('🎉 '+n+' celebration'+(n>1?'s':'')+' today — send a wish') : 'Team birthdays & anniversaries · send a WhatsApp wish'; })()}</div>
             </div>
             <div style={{transform:'rotate(180deg)',flexShrink:0,opacity:0.5}}>{Icon.back(T.ink3,18)}</div>
           </div>
