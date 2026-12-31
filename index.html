@@ -5432,7 +5432,7 @@ function leagueTargetStatus(tr, bill, w, dim, dated){
   if(!(tr && tr.target>0)) return null;
   const idx = leagueWeekIdx(w);
   const sd = Number(String(w.startISO).slice(8,10)), ed = Number(String(w.endISO).slice(8,10));
-  const mTarget = Math.round(tr.target), mAch = leagueBillOf(tr, bill, 1, ed, dim);
+  const mTarget = Math.round(tr.target), mAch = leagueMonthBillOf(tr, bill, ed, dim);
   const monthRes = { target:mTarget, achieved:mAch, met: mAch>=mTarget };
   // Week 5: +P strictly for 100% of the monthly target on VERIFIED bill sales —
   // without invoice-level data (old backend) the delivery status can't be checked → no points.
@@ -5491,6 +5491,20 @@ function leagueBillEligible(bill, so){
 // measured on the live week alone.
 function leagueBillInWeek(tr, bill, fromDay, toDay, dim){
   return leagueBillOf(tr, bill ? { ...bill, ledger:null } : bill, fromDay, toDay, dim);
+}
+// Bill sales of the MONTH up to day `toDay`. From LEAGUE_RULES2_FROM on
+// (bill.monthOnly) only bills INVOICED in that month count — a bill of an earlier
+// month whose order was closed late is never added, so the figure can't exceed the
+// month's Total Bill Sales. An order closed after the month's last day doesn't
+// count either, whenever the month is locked. Earlier months keep the ledger.
+function leagueMonthBillOf(tr, bill, toDay, dim){
+  if(!(bill && bill.monthOnly)) return leagueBillOf(tr, bill, 1, toDay, dim);
+  if(!tr || !Array.isArray(tr.lines)) return leagueBillInWeek(tr, bill, 1, toDay, dim);
+  const lines = tr.lines.filter(l=>{
+    const so = String(l&&l[0]!=null?l[0]:'').trim().toUpperCase();
+    return !(leagueOrderClosedISO(bill.soIdx && bill.soIdx.get(so)) > bill.monthEnd);
+  });
+  return leagueBillInWeek({ ...tr, lines }, bill, 1, toDay, dim);
 }
 function leagueBillOf(tr, bill, fromDay, toDay, dim){
   if(!tr) return 0;
@@ -5557,6 +5571,8 @@ function leagueOrderClosedISO(o){
 //     didn't count the bill, it goes to the next week that is not frozen — the
 //     live week. Once a whole month is closed, a late bill can only land in the
 //     ongoing month, never in the closed one.
+//   • from LEAGUE_RULES2_FROM on, a month only takes bills INVOICED in that month:
+//     an earlier month's bill is never credited to it.
 // A frozen week lists the bills it counted (weekSnaps[ws].billKeys), so a bill is
 // never counted twice and never moves out of a closed week.
 // Returns { rows: { rowKey: { weekStart: { amt, keys:[] } } }, ok } for the
@@ -5569,7 +5585,7 @@ function leagueBillLedger(league, monthTargets, mo, teams, soIdx, godown){
   Object.keys(snaps).forEach(ws=>{ const bk=(snaps[ws]&&snaps[ws].billKeys)||{}; Object.keys(bk).forEach(n=>(bk[n]||[]).forEach(k=>frozen.add(k))); });
   const elig = { soIdx, godown };
   const rows = {}; let ok = true;
-  const mks = _leagueMonthKeysTo(mo.monthKey);
+  const mks = leagueRules2(mo.monthKey) ? [mo.monthKey] : _leagueMonthKeysTo(mo.monthKey);
   teams.forEach(t=>t.players.forEach(pl=>{
     const crow = targetRowFor(cur.people, pl); if(!crow) return;
     const rk = String(crow.key||crow.name||''); if(!rk || rows[rk]) return;
@@ -5633,7 +5649,7 @@ function leagueSnapOfWeek(std, win, bill){
         tgtRaw: r1(p.tgtRaw), discRaw: { overdue:r1(p.discRaw&&p.discRaw.overdue), pendingWon:r1(p.discRaw&&p.discRaw.pendingWon), misOpen:r1(p.discRaw&&p.discRaw.misOpen), pts:r1(p.discRaw&&p.discRaw.pts) } };
     }),
   }));
-  return { v:leagueRules2(win.startISO)?2:1, start:win.startISO, end:win.endISO, teams, billKeys };
+  return { v:leagueRules2(win.startISO)?3:1, start:win.startISO, end:win.endISO, teams, billKeys };
 }
 // Rebuild a closed week's standings from its snapshot. The admin's minus-point
 // revisions and minus-points switch for that week are applied on top. A week
@@ -6321,7 +6337,7 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
       // Lead follow-ups missed (charged the day after the due date) in this window.
       auto.leadFollowMiss = ((leadMap[pl.match]&&leadMap[pl.match].fuMissed)||[]).filter(x=>x>=win.startISO && x<=win.endISO).length;
       const trow = billReady ? targetRowFor(bill.people, pl) : null;
-      auto.bill = trow ? leagueBillOf(trow, bill, wFrom, wTo, dim) : 0;
+      auto.bill = !trow ? 0 : win.idx ? leagueBillOf(trow, bill, wFrom, wTo, dim) : leagueMonthBillOf(trow, bill, wTo, dim);
       // % of the player's monthly bill-sales target achieved in this window.
       auto.billTarget = trow && trow.target>0 ? trow.target : 0;
       auto.billPct = auto.billTarget>0 ? Math.round(auto.bill/auto.billTarget*1000)/10 : null;
@@ -6363,7 +6379,7 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
       : teamBill;
     let teamTarget = weeklyTeamTarget, teamAch = weekBill;
     if(monthTeamTarget>0 || lastWeekMonthly){
-      if(targetMonthly){ if(monthTeamTarget>0) teamTarget = Math.round(monthTeamTarget); teamAch = !billReady ? 0 : players.reduce((s,p)=>{ const tr=targetRowFor(bill.people,p); return s+(tr?leagueBillOf(tr, bill, 1, wTo, dim):0); },0); }
+      if(targetMonthly){ if(monthTeamTarget>0) teamTarget = Math.round(monthTeamTarget); teamAch = !billReady ? 0 : players.reduce((s,p)=>{ const tr=targetRowFor(bill.people,p); return s+(tr?leagueMonthBillOf(tr, bill, wTo, dim):0); },0); }
       else teamTarget = Math.round(monthTeamTarget/4 * (wIdx>=5 ? days/7 : 1));
     }
     const salesPct   = teamTarget>0 ? Math.round(teamAch/teamTarget*100) : 0;
@@ -6382,7 +6398,9 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
 // month's weeks (frozen ones from their snapshot, open ones live). Blue Cap
 // closures are counted over the month (orders booked this month that are now
 // closed) — and frozen with the month once the month is closed.
-function _leagueMonthAgg(cap, weekResults, msnap){
+// `monthOnly`: bill sales = the bills invoiced in the month (cap window / month
+// snapshot), not the sum of the weekly credits, which can hold earlier months' bills.
+function _leagueMonthAgg(cap, weekResults, msnap, monthOnly){
   const NUM_AUTO = ['orderCount','basic','happyCalls','leadConv','leadDone','leadLost','leadFollowMiss','bill'];
   const find = (r, name) => { for(const t of r.std.teams){ const p=t.players.find(x=>x.name===name); if(p) return p; } return null; };
   const built = cap.teams.map(team=>{
@@ -6401,6 +6419,7 @@ function _leagueMonthAgg(cap, weekResults, msnap){
       });
       const mp = msnap && msnap.players && msnap.players[p0.name];
       if(mp){ auto.completed = Number(mp.completed)||0; if(mp.billTarget!=null) auto.billTarget = Number(mp.billTarget)||0; }
+      if(monthOnly) auto.bill = Number(mp && mp.bill!=null ? mp.bill : p0.auto.bill)||0;
       auto.bill = Math.round(auto.bill);
       auto.billPct = auto.billTarget>0 ? Math.round(auto.bill/auto.billTarget*1000)/10 : null;
       return { ...p0, auto, man, disc, pts, targetWeekPts:twp };
@@ -6482,7 +6501,7 @@ function computeMonth(orders, league, mo, leadMap, bill){
   const capLive = computeWeek(orders, league, teams,
     { year:mo.year, month:mo.month, startISO:mo.startISO, endISO:mo.endISO, days:mo.dim }, leadMap, bill);
   const msnap = leagueMonthSnap(league, mo.monthKey);
-  const capStd = _leagueMonthAgg(capLive, weekResults, msnap);
+  const capStd = _leagueMonthAgg(capLive, weekResults, msnap, leagueRules2(mo.monthKey));
   const frozenWeeks = weekResults.filter(r=>r.std.frozen).length;
   return { teams, weekResults, wins, decidedWeeks, monthOver, champion,
     orangeCap: leagueOrangeCap(capStd.teams, bill&&bill.people), blueCap: capStd.blueCap, monthStd: capStd, monthSnap: msnap, frozenWeeks };
@@ -6520,7 +6539,7 @@ function computeSOM(players, people, W, bill){
   const rows = players.map(p=>{
     const tr  = targetRowFor(people, p);
     const neg = (Number(p.man.followupMissed)||0)+(Number(p.auto.leadFollowMiss)||0)+(Number(p.man.timingPenalty)||0)+(Number(p.man.dressCode)||0);
-    const pct = (tr && tr.target>0) ? leagueBillOf(tr, bill, 1, 31, 31)/tr.target*100 : null;
+    const pct = (tr && tr.target>0) ? leagueMonthBillOf(tr, bill, 31, 31)/tr.target*100 : null;
     return { name:p.name, team:p.team, captain:p.captain, tr, pts:{},
       raw:{ orders:p.auto.orderCount, sales:p.auto.basic, reviews:Number(p.man.reviews)||0, negatives:neg, target:pct } };
   });
@@ -6895,6 +6914,7 @@ function LeagueScreen({ctx}) {
   // `m` (a leagueMonth) + `tm` (its teams) add the bill-credit ledger, so bills are
   // counted in the week they are credited to and closed weeks never change.
   const mkBill = (d, m, tm) => d ? { soIdx, godown:billGodown, people:d.people||[], dated:!!d.invoiceDated,
+    monthOnly: !!m && leagueRules2(m.monthKey), monthEnd: m ? m.endISO : '',
     ledger: m ? leagueBillLedger(league, monthTargets, m, tm||leagueTeamsFor(league, m.monthKey), soIdx, billGodown) : null } : null;
   const moTgt  = (monthTargets||{})[mo.monthKey] || {};
   const moBill = React.useMemo(()=>mkBill(moTgt.data, mo), [moTgt.data, mo.monthKey, soIdx, billGodown, league, monthTargets]);
@@ -7056,10 +7076,10 @@ function LeagueScreen({ctx}) {
       if(closeDates && !ms0[m.monthKey] && !snapTried.current[m.monthKey] && m.endISO<=todayISO && m.weeks.every(w=>ws0[w.startISO]||outW[w.startISO])){
         if(m.weeks.every(w=>ws0[w.startISO])){
           const cap=computeWeek(orders, league, teamsM, { year:m.year, month:m.month, startISO:m.startISO, endISO:m.endISO, days:m.dim }, leadMap, billM);
-          const players={}; cap.teams.forEach(t=>t.players.forEach(p=>{ players[p.name]={ completed:p.auto.completed||0, billTarget:p.auto.billTarget||0 }; }));
+          const players={}; cap.teams.forEach(t=>t.players.forEach(p=>{ players[p.name]={ completed:p.auto.completed||0, billTarget:p.auto.billTarget||0, bill:p.auto.bill||0 }; }));
           let target=0; const seen={};
           cap.teams.forEach(t=>t.players.forEach(p=>{ const tr=targetRowFor(d.people, p); if(!tr || seen[tr.key||tr.name]) return; seen[tr.key||tr.name]=1; if(tr.target>0) target+=tr.target; }));
-          outM[m.monthKey]={ v:leagueRules2(m.monthKey)?2:1, players, target, achieved: monthBillTotal(d) };
+          outM[m.monthKey]={ v:leagueRules2(m.monthKey)?3:1, players, target, achieved: monthBillTotal(d) };
         }
       }
       if(pendingW.length) break;                 // freeze later months after these are stored
@@ -7144,7 +7164,7 @@ function LeagueScreen({ctx}) {
       const tr = targetRowFor(d.people, pl); if(!tr) return;
       if(Array.isArray(tr.lines)) lined = true;
       invoiced += Number(tr.invoiced)||0;
-      counted  += leagueBillOf(tr, moBill, 1, mo.dim, mo.dim);
+      counted  += leagueMonthBillOf(tr, moBill, mo.dim, mo.dim);
       if(!billGodown && Array.isArray(tr.lines)) godownAmt += leagueBillOf(tr, { soIdx, godown:true }, 1, mo.dim, mo.dim) - leagueBillOf(tr, { soIdx, godown:false }, 1, mo.dim, mo.dim);
     }));
     return { invoiced: monthBillTotal(d), counted, godownAmt, lined, noSO: d.invoiceHasSO===false };
@@ -7602,7 +7622,7 @@ function LeagueScreen({ctx}) {
                   ))}
                 </div>
               )}
-              <div style={{fontSize:9.5,color:T.ink4,marginTop:5,lineHeight:1.4}}>{monthly?(leagueRules2(mo.monthKey)?'Week 5 has no weekly target — the entire monthly target applies. Team score = % of the team\'s monthly target achieved over the entire month. ':'Week 5 — ')+'+'+Math.abs(PTS.targetWeek)+' only to a salesperson who achieves 100% of their monthly bill-sales target (total bill sales for the entire month). Otherwise no points.':'Each salesperson\'s weekly target = their monthly target ÷ 4; achieve it within the week → +'+Math.abs(PTS.targetWeek)+'. Only bill sales generated in this week count — every week starts again from 0. No minus for missing it.'}</div>
+              <div style={{fontSize:9.5,color:T.ink4,marginTop:5,lineHeight:1.4}}>{monthly?(leagueRules2(mo.monthKey)?'Week 5 has no weekly target — the entire monthly target applies. Team score = % of the team\'s monthly target achieved over the entire month. Only bills invoiced in this month count. ':'Week 5 — ')+'+'+Math.abs(PTS.targetWeek)+' only to a salesperson who achieves 100% of their monthly bill-sales target (total bill sales for the entire month). Otherwise no points.':'Each salesperson\'s weekly target = their monthly target ÷ 4; achieve it within the week → +'+Math.abs(PTS.targetWeek)+'. Only bill sales generated in this week count — every week starts again from 0. No minus for missing it.'}</div>
             </div>
           </div>
         ); })()}
@@ -8026,7 +8046,7 @@ function LeagueScreen({ctx}) {
                 ['Weekly battles','the month is split into weeks from the 1st; each week is a battle between the two teams'],
                 ['Winner of the month','the team that wins the most weekly battles takes the month'],
                 ['Closed weeks are final','once a week is closed its score is frozen — orders closed, updated or cancelled later never change it. Once every week of the month is closed, the month summary (winners, caps, target, achieved) is frozen too'],
-                ['Late-closed orders','a bill counts in the week its order is closed (or its invoice week, if later). If that week is already closed, the bill counts in the live week instead — e.g. an order booked in November and closed in December counts in December\'s live week; if December is already closed, it counts in the ongoing month'],
+                ['Late-closed orders','a month counts only the bills invoiced in that month — a November bill never counts in December, even if its order is closed in December (from December 2026). Within the month, a bill counts in the week its order is closed (or its invoice week, if later); if that week is already closed, it counts in the live week. The order itself still counts for the Blue Cap in the month it is closed'],
                 ['Each sales conversion',_ptsTxt(PTS.salesConv)+' (auto from orders, excl. B2B)'],
                 ['Each review',_ptsTxt(PTS.review)],
                 ['Bill sales %','team score = % of the weekly target (week 5: the entire monthly target) achieved on BILL SALES (taxable value invoiced, from the Monthly Target section) — not on the order-booking amount. A bill counts only once its order is Complete (Installation Done); orders at "Delivery at Godown" are not counted unless the admin switches them on (100% → 100 pts)'],
@@ -8036,7 +8056,7 @@ function LeagueScreen({ctx}) {
                 ['Lead not converted in 30 days (auto)','every lead must be converted within 30 days of being added. If not, it turns LOST. For leads added from 1 Dec 2026 onwards, '+_ptsTxt(-Math.abs(PTS.leadLost))+' is deducted from that salesperson on the day it goes Lost (counted in that league week). Leads added before 1 Dec are marked Lost with no deduction (e.g. added 10 Nov, Lost 11 Dec → no points). The salesperson can reset a Lost lead from the Leads screen — its 30-day clock starts again (and it can be Lost again). A lead left Lost for more than 7 days stays Lost'],
                 ['Lead follow-ups (auto)','every lead added from 28 Dec 2026 gets 4 follow-up dates: within 3 days of adding it, then within 7, 10 and 10 days of the previous follow-up. From 1 Jan 2027 each follow-up not updated by its date → '+_ptsTxt(-Math.abs(PTS.leadFollowup))+', on the day after the due date. A lead with any missed follow-up earns no conversion points, even if it converts. If the customer books before a follow-up date, that follow-up is not needed'],
                 ['Weekly bill sales target (auto)','weeks 1–4: your weekly target = your monthly bill-sales target ÷ 4; achieve it within that week (only bill sales generated in that week, orders Complete / Installation Done — every week starts again from 0) → '+_ptsTxt(Math.abs(PTS.targetWeek))+'. Week 5 (29th → month end) only: '+_ptsTxt(Math.abs(PTS.targetWeek))+' if your total bill sales for the entire month reach 100% of your monthly target, else no points (a 28-day month has no week 5). Not achieved → 0 — no minus marking. Settled on the last day of each week. No monthly target set → no points'],
-                ['Team bill sales target','team weekly target = the sum of its players\' monthly targets ÷ 4, measured only on the bill sales generated in the live week (invoice dated in that week, order Complete) — previous weeks\' bills are never added. Week 5 (29th → month end) has no weekly target: the team is scored on its ENTIRE monthly target against the bill sales of the entire month (from December 2026)'],
+                ['Team bill sales target','team weekly target = the sum of its players\' monthly targets ÷ 4, measured only on the bill sales generated in the live week (invoice dated in that week, order Complete) — previous weeks\' bills are never added. Week 5 (29th → month end) has no weekly target: the team is scored on its ENTIRE monthly target against the bills invoiced in that month (from December 2026)'],
                 ['Target ± points (manual)','the admin can also add or deduct extra points'],
                 ['Overdue delivery (auto)',_ptsTxt(-Math.abs(PTS.overdueDelivery))+' per order whose delivery date has passed and is not yet Scheduled / Delivered / Installation Done'],
                 ['Pending WON (auto)',_ptsTxt(-Math.abs(PTS.pendingWon))+' per order still without its WON / SO No more than 24 hours after booking'],
