@@ -31,7 +31,7 @@ var OPS_SHEET_ID    = '12RtOVqlOicoGlF2oLRBv3wB9eeludiz08AFKbhPcNqs';
 // CRM spreadsheet ("B2C FRANCHISE APP ORDER DETAILS 26-27") — one row per ordered item
 var CRM_SHEET_ID    = '1wFpK-WokcZB6k1vzG7B6JO5TdGHrUwdgvVm_-UQse54';
 var CRM_TAB_NAME    = 'B2C FRANCHISE APP ORDER DETAILS 26-27';
-var SCRIPT_VERSION  = 'v104';   // bump this whenever you redeploy
+var SCRIPT_VERSION  = 'v105';   // bump this whenever you redeploy
 // MIS_Daily tab (in the OPS sheet) — Godrej MIS committed-stock feed, imported by
 // the CRM dashboard (godrej-crm-streamlit) from the daily Godrej MIS e-mail.
 // Keyed by SO_NO (= the order's WON / Godrej SO number).
@@ -5561,7 +5561,7 @@ function handleLeagueSaveSnapshots(body) {
     Object.keys(weeks).sort().forEach(function (ws) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(ws) || (Number(ws.slice(8, 10)) - 1) % 7 !== 0) return;
       if (all.weeks[ws]) return;                                        // frozen already — never overwrite
-      if (ws.slice(0, 7) >= LEAGUE_RULES2_FROM && ws.slice(8, 10) === '29' && !((weeks[ws] || {}).v >= 2)) return;
+      if (ws.slice(0, 7) >= LEAGUE_RULES2_FROM && ws.slice(8, 10) === '29' && !((weeks[ws] || {}).v >= 3)) return;   // older app: week 5 included earlier months' bills
       var we = _leagueWeekEndOf(ws);
       if (!(we < today || (closedMap[ws] && we <= today))) return;      // week not closed yet
       var json = JSON.stringify(weeks[ws] || {});
@@ -5572,7 +5572,7 @@ function handleLeagueSaveSnapshots(body) {
     });
     Object.keys(months).sort().forEach(function (mk) {
       if (!/^\d{4}-\d{2}$/.test(mk) || all.months[mk]) return;
-      if (mk >= LEAGUE_RULES2_FROM && !((months[mk] || {}).v >= 2)) return;
+      if (mk >= LEAGUE_RULES2_FROM && !((months[mk] || {}).v >= 3)) return;
       var y = Number(mk.slice(0, 4)), m = Number(mk.slice(5, 7)) - 1;
       var dim = new Date(y, m + 1, 0).getDate();
       if (mk + '-' + ('0' + dim).slice(-2) > today) return;              // month's last day hasn't come
