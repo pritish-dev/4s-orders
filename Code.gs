@@ -31,7 +31,7 @@ var OPS_SHEET_ID    = '12RtOVqlOicoGlF2oLRBv3wB9eeludiz08AFKbhPcNqs';
 // CRM spreadsheet ("B2C FRANCHISE APP ORDER DETAILS 26-27") — one row per ordered item
 var CRM_SHEET_ID    = '1wFpK-WokcZB6k1vzG7B6JO5TdGHrUwdgvVm_-UQse54';
 var CRM_TAB_NAME    = 'B2C FRANCHISE APP ORDER DETAILS 26-27';
-var SCRIPT_VERSION  = 'v103';   // bump this whenever you redeploy
+var SCRIPT_VERSION  = 'v104';   // bump this whenever you redeploy
 // MIS_Daily tab (in the OPS sheet) — Godrej MIS committed-stock feed, imported by
 // the CRM dashboard (godrej-crm-streamlit) from the daily Godrej MIS e-mail.
 // Keyed by SO_NO (= the order's WON / Godrej SO number).
@@ -1724,6 +1724,7 @@ function handleOrders(p) {
   var sh;
   try { sh = _openCRMSheet(); }
   catch (e) { return { ok: false, error: e.message }; }
+  try { _backfillClosedDates(sh); } catch (e) {}
 
   var C     = _crmCols(sh);
   var colOf = C.colOf;
@@ -1801,6 +1802,7 @@ function handleOrders(p) {
   var cFinJson = colOf(['FINANCE PAYMENT DATA','FINANCE SCHEME DATA','PAYMENT DETAILS JSON']);
   var cHappy   = colOf(['HAPPY CODE','INSTALLATION HAPPY CODE','ORDER HAPPY CODE']);
   var cHappyDt = colOf(['HAPPY CODE DATE','INSTALLATION HAPPY CODE DATE']);
+  var cClosedDt= colOf(CLOSED_DATE_H);
   // Complimentary gift(s) given with the order — JSON array of { item, qty, price }.
   var cGifts   = colOf(['GIFTS GIVEN','GIFT ITEMS','GIFTS']);
   var cTime    = colOf(CRM_H.TIME);
@@ -1921,6 +1923,7 @@ function handleOrders(p) {
         bajajEmi: (function () { if (cFinJson < 0) return ''; try { var d = JSON.parse(sval(r, cFinJson) || '{}'); return d.bajajEmi || ''; } catch (e) { return ''; } })(),
         happyCode: sval(r, cHappy),
         happyCodeDate: dstr(r, cHappyDt),
+        orderClosedDate: dstr(r, cClosedDt),
         // Complimentary gift(s) given with the order (parsed from the JSON blob).
         gifts: (function () {
           if (cGifts < 0) return [];
@@ -2389,6 +2392,10 @@ var CRM_APP_COLUMNS = [
   // credit the salesperson's automatic "happy calling" point in the league week
   // when the happy call happened.
   ['HAPPY CODE DATE', 'INSTALLATION HAPPY CODE DATE'],
+  // Day the order was closed (Installation Done, or Delivered for a pure-4S order).
+  // Stamped here, never by the app; the league's Blue Cap counts an order in the
+  // month of this date.
+  ['ORDER CLOSED DATE'],
   ['DELIVERY STATUS'],
   // Partial-delivery tracking — JSON array of the item signatures that have been
   // delivered when the delivery status is "Partial Delivery"; the rest are Pending.
@@ -2475,6 +2482,69 @@ function _isCancelledRow(row, cStatus) {
 // Plain-text cell: the apostrophe stops Sheets turning "10/3" into a date, dropping
 // leading zeros, or reading a remark that starts with "=" as a formula.
 function _txt(v) { v = String(v == null ? '' : v).trim(); return v ? "'" + v : ''; }
+
+// ─── Order closing date ───────────────────────────────────────────────────────
+var CLOSED_DATE_H = ['ORDER CLOSED DATE'];
+// Mirrors the app's leagueOrderCompleted(): Installation Done, or a pure-4S order Delivered.
+function _isClosedStatus(status, allFourS) {
+  var s = String(status || '').trim();
+  return /installation done/i.test(s) || (!!allFourS && /^delivered/i.test(s));
+}
+// One-time: orders closed before the ORDER CLOSED DATE column existed and with no
+// Happy Code date (pure-4S orders) get the day their status was changed, read from
+// the audit log. Orders the log doesn't mention stay blank. Only blank cells are filled.
+function _backfillClosedDates(sh) {
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('ORDER_CLOSED_BACKFILL') === 'done') return;
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return;
+  try {
+    if (props.getProperty('ORDER_CLOSED_BACKFILL') === 'done') return;
+    _ensureCrmColumns(sh);
+    var C = _crmCols(sh), colOf = C.colOf;
+    var cNo = colOf(CRM_H.ORDER_NO), cSt = colOf(CRM_H.DELIVERY), cCl = colOf(CLOSED_DATE_H);
+    var cHd = colOf(['HAPPY CODE DATE', 'INSTALLATION HAPPY CODE DATE']);
+    var cWh = colOf(['WAREHOUSE', 'DELIVERY WAREHOUSE', 'ITEM WAREHOUSE']), cX = colOf(XCH_H.STATUS);
+    if (cNo < 0 || cSt < 0 || cCl < 0) return;
+    var log = sh.getParent().getSheetByName(AUDIT_TAB_NAME);
+    var tz = Session.getScriptTimeZone() || 'Asia/Kolkata';
+    var hist = {};                                                    // order no → [[date, status], …] oldest first
+    if (log && log.getLastRow() > 1) {
+      log.getRange(2, 1, log.getLastRow() - 1, 5).getValues().forEach(function (r) {
+        var act = String(r[3] || ''), det = String(r[4] || ''), m = null;
+        if (act === 'UPDATE_DELIVERY') m = det.match(/^Delivery: ([^·]+)/);
+        else if (act === 'EDIT_ORDER') m = det.match(/Delivery status: [^|]*? → ([^|]+)/);
+        if (!m) return;
+        var day = (r[0] instanceof Date) ? _fmtDate(r[0], tz, 'yyyy-MM-dd') : String(r[0] || '').slice(0, 10);
+        var no = String(r[2] || '').trim();
+        if (no && /^\d{4}-\d{2}-\d{2}$/.test(day)) (hist[no] = hist[no] || []).push([day, m[1].trim()]);
+      });
+    }
+    var last = sh.getLastRow();
+    var data = last >= 2 ? sh.getRange(2, 1, last - 1, C.header.length).getValues() : [];
+    var byNo = {};
+    data.forEach(function (r, i) {
+      var no = String(r[cNo] || '').trim();
+      if (!no || _isCancelledRow(r, cX)) return;
+      var e = byNo[no] = byNo[no] || { rows: [], fourS: true, status: String(r[cSt] || ''), dated: false };
+      e.rows.push(i + 2);
+      if (!(cWh >= 0 && _isFourS(r[cWh]))) e.fourS = false;
+      if (r[cCl] || (cHd >= 0 && r[cHd])) e.dated = true;
+    });
+    Object.keys(byNo).forEach(function (no) {
+      var e = byNo[no];
+      if (e.dated || !hist[no] || !_isClosedStatus(e.status, e.fourS)) return;
+      var closed = '';                                                // start of the current closed spell
+      hist[no].forEach(function (h) {
+        if (!_isClosedStatus(h[1], e.fourS)) closed = '';
+        else if (!closed) closed = h[0];
+      });
+      if (closed) e.rows.forEach(function (row) { sh.getRange(row, cCl + 1).setValue(closed); });
+    });
+    SpreadsheetApp.flush();
+    props.setProperty('ORDER_CLOSED_BACKFILL', 'done');
+  } finally { lock.releaseLock(); }
+}
 
 // Order-level link fields: [key on the order, header names].
 var XCH_ORDER_FIELDS = [
@@ -3266,6 +3336,24 @@ function _writeOrderToCRM(o) {
   var incomingStage = String(o.orderStatus || '').trim().toLowerCase();
   o.orderStatus = (existingStage === 'submitted') ? 'submitted' : incomingStage;
 
+  // Closing date — worked out here, whatever the app sent: kept while the order stays
+  // closed, stamped today when this save closes it, cleared when it is reopened. An
+  // order that was already closed without a date (or a paper order keyed in as
+  // closed) stays blank: its real closing day isn't known.
+  var liveItems = o.items || [];
+  var fourSOrder = liveItems.length > 0 && liveItems.every(function (it) { return _isFourS(it && it.whTag); });
+  var closedDate = '';
+  if (_isClosedStatus(o.deliveryStatus, fourSOrder)) {
+    var cClosed = colOf(CLOSED_DATE_H), cStatus0 = colOf(CRM_H.DELIVERY), cWh0 = colOf(['WAREHOUSE', 'DELIVERY WAREHOUSE', 'ITEM WAREHOUSE']);
+    var cX0 = colOf(XCH_H.STATUS);
+    var prevRows = matchRows.map(function (x) { return data[x]; }).filter(function (r) { return !_isCancelledRow(r, cX0); });
+    var prevFourS = prevRows.length > 0 && cWh0 >= 0 && prevRows.every(function (r) { return _isFourS(r[cWh0]); });
+    var wasClosed = prevRows.length > 0 && cStatus0 >= 0 && _isClosedStatus(prevRows[0][cStatus0], prevFourS);
+    if (wasClosed) closedDate = cClosed >= 0 ? (prevRows[0][cClosed] || '') : '';
+    else if (prevRows.length || !isManualOrder) closedDate = _fmtDate(now, SHOWROOM_TZ, 'yyyy-MM-dd');
+  }
+  o.orderClosedDate = closedDate;
+
   // EDIT IN PLACE: when this order already exists on the sheet, overwrite its own
   // rows where they sit — keeping its SL NO. and its position in the sheet — instead
   // of deleting them and appending a fresh block at the bottom. This is what makes an
@@ -3508,6 +3596,7 @@ function _buildOrderRows(o, header, colOf, orderNo, internalNo, orderDateStr, wo
     // Installation Happy Code (order-level; written on every row like delivery status).
     put(['HAPPY CODE', 'INSTALLATION HAPPY CODE', 'ORDER HAPPY CODE'], o.happyCode || '');
     put(['HAPPY CODE DATE', 'INSTALLATION HAPPY CODE DATE'], o.happyCodeDate || '');
+    put(CLOSED_DATE_H, o.orderClosedDate || '');      // set by _writeOrderToCRM
     put(['DELIVERY STATUS'], o.deliveryStatus || 'Pending');
     put(['ORDER FORM RECEIPT NO','ORDER FORM RECEIPT NO.','ORDER FORM RECEIPT'], o.orderFormReceiptNo || '');
     put(['SI NO', 'SI NO.'], o.slNo || '');
@@ -3701,7 +3790,7 @@ function handleUpdateDelivery(body) {
   catch (e) { return { ok: false, error: e.message }; }
 
   // Make sure the DELIVERED ITEMS / HAPPY CODE columns exist before we try to write.
-  if (isPartial || needsHappy) { try { _ensureCrmColumns(sh); } catch (e) {} }
+  if (isPartial || needsHappy || /^delivered/i.test(status)) { try { _ensureCrmColumns(sh); } catch (e) {} }
 
   var C     = _crmCols(sh);
   var colOf = C.colOf;
@@ -3717,6 +3806,7 @@ function handleUpdateDelivery(body) {
   // Per-item delivery warehouse — used to detect a pure-4S order below.
   var cIWh     = colOf(['WAREHOUSE', 'DELIVERY WAREHOUSE', 'ITEM WAREHOUSE']);
   var cXStat   = colOf(XCH_H.STATUS);   // cancelled lines stay "Cancelled"
+  var cClosedDt= colOf(CLOSED_DATE_H);
   // Order type (B2C / B2B) — a B2B order skips the Happy Code, like a pure-4S order.
   var cOrdType = colOf(['ORDER TYPE', 'B2C/B2B', 'ORDER CATEGORY']);
   var _tzD = (function(){ try { return sh.getParent().getSpreadsheetTimeZone() || Session.getScriptTimeZone(); } catch (e) { return Session.getScriptTimeZone(); } })();
@@ -3733,8 +3823,8 @@ function handleUpdateDelivery(body) {
   // Mirrors the client isFourSOrder() / isB2B() gate so the two stay in lock-step.
   // Any 34S / KB line makes a non-B2B order a franchise order, which still needs a
   // Happy Code as before.
-  if (needsHappy) {
-    var fourSLines = 0, allFourS = true, isB2BOrder = false;
+  var fourSLines = 0, allFourS = true, isB2BOrder = false;
+  {
     for (var q = 0; q < data.length; q++) {
       var qO = cOrderNo >= 0 && orderNo    && String(data[q][cOrderNo] || '').trim() === orderNo;
       var qI = cIntNo   >= 0 && internalNo && Number(data[q][cIntNo]) === internalNo;
@@ -3762,11 +3852,18 @@ function handleUpdateDelivery(body) {
   }
 
   var updated = 0;
+  var pureFourS = fourSLines > 0 && allFourS;
+  var nowClosed = _isClosedStatus(status, pureFourS);
   for (var i = 0; i < data.length; i++) {
     var matchOrder = cOrderNo >= 0 && orderNo    && String(data[i][cOrderNo] || '').trim() === orderNo;
     var matchInt   = cIntNo   >= 0 && internalNo && Number(data[i][cIntNo]) === internalNo;
     if ((matchOrder || matchInt) && !_isCancelledRow(data[i], cXStat)) {
       sh.getRange(i + 2, cDeliv + 1).setValue(status);
+      // Closing date: stamped the day the order becomes closed, cleared if reopened.
+      if (cClosedDt >= 0) {
+        if (!nowClosed) { if (data[i][cClosedDt]) sh.getRange(i + 2, cClosedDt + 1).setValue(''); }
+        else if (!_isClosedStatus(data[i][cDeliv], pureFourS)) sh.getRange(i + 2, cClosedDt + 1).setValue(todayD);
+      }
       // Store the delivered-items list on partial delivery; clear it otherwise.
       if (cDelItems >= 0) sh.getRange(i + 2, cDelItems + 1).setValue(isPartial ? deliveredJson : '');
       // Stamp the new planned delivery date when the app sent one (reschedule).
@@ -5381,6 +5478,10 @@ function _leagueDate(v) {
 // target, achieved) is frozen too. One row per week / month:
 //   Key ('yyyy-mm-dd' week start | 'yyyy-mm' month) · Type ('week'|'month') · JSON · By · At
 var LEAGUE_SNAP_TAB_NAME = 'League_Snapshots';
+// From this month on week 5 is scored on the entire monthly target and the Blue Cap on
+// closing dates (LEAGUE_RULES2_FROM in the app). A week 5 / month worked out by an app
+// that hasn't updated yet carries no v:2 and is not frozen.
+var LEAGUE_RULES2_FROM = '2026-12';
 var LEAGUE_SNAP_HEADERS = ['Key', 'Type', 'JSON', 'By', 'At'];
 function _leagueSnapTab(create) {
   var ss = SpreadsheetApp.openById(CRM_SHEET_ID);
@@ -5460,6 +5561,7 @@ function handleLeagueSaveSnapshots(body) {
     Object.keys(weeks).sort().forEach(function (ws) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(ws) || (Number(ws.slice(8, 10)) - 1) % 7 !== 0) return;
       if (all.weeks[ws]) return;                                        // frozen already — never overwrite
+      if (ws.slice(0, 7) >= LEAGUE_RULES2_FROM && ws.slice(8, 10) === '29' && !((weeks[ws] || {}).v >= 2)) return;
       var we = _leagueWeekEndOf(ws);
       if (!(we < today || (closedMap[ws] && we <= today))) return;      // week not closed yet
       var json = JSON.stringify(weeks[ws] || {});
@@ -5470,6 +5572,7 @@ function handleLeagueSaveSnapshots(body) {
     });
     Object.keys(months).sort().forEach(function (mk) {
       if (!/^\d{4}-\d{2}$/.test(mk) || all.months[mk]) return;
+      if (mk >= LEAGUE_RULES2_FROM && !((months[mk] || {}).v >= 2)) return;
       var y = Number(mk.slice(0, 4)), m = Number(mk.slice(5, 7)) - 1;
       var dim = new Date(y, m + 1, 0).getDate();
       if (mk + '-' + ('0' + dim).slice(-2) > today) return;              // month's last day hasn't come
