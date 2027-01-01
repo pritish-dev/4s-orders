@@ -31,7 +31,7 @@ var OPS_SHEET_ID    = '12RtOVqlOicoGlF2oLRBv3wB9eeludiz08AFKbhPcNqs';
 // CRM spreadsheet ("B2C FRANCHISE APP ORDER DETAILS 26-27") — one row per ordered item
 var CRM_SHEET_ID    = '1wFpK-WokcZB6k1vzG7B6JO5TdGHrUwdgvVm_-UQse54';
 var CRM_TAB_NAME    = 'B2C FRANCHISE APP ORDER DETAILS 26-27';
-var SCRIPT_VERSION  = 'v105';   // bump this whenever you redeploy
+var SCRIPT_VERSION  = 'v106';   // bump this whenever you redeploy
 // MIS_Daily tab (in the OPS sheet) — Godrej MIS committed-stock feed, imported by
 // the CRM dashboard (godrej-crm-streamlit) from the daily Godrej MIS e-mail.
 // Keyed by SO_NO (= the order's WON / Godrej SO number).
@@ -5858,6 +5858,33 @@ function handleMonthlyTargets(p) {
     }
   } catch (e) { targetError = 'Could not read the targets tab: ' + e.message; }
 
+  // ── 3. The store's Monthly Target (the official 100% figure) + the active mode ──
+  // Saved by the CRM in "Incentive_Store_Monthly_Targets" (FY | QUARTER | MONTH |
+  // MONTHLY TARGET | ACTIVE MODE | UPDATED AT | CUSTOM %). storeTarget is in rupees
+  // (0 = not set). Achieved % is always worked out on this figure. Read exactly
+  // like the CRM's get_monthly_store_setting().
+  var storeTarget = 0, storeMode = '', storeCustomPct = 0, storeError = '';
+  try {
+    var ssh = ss.getSheetByName('Incentive_Store_Monthly_Targets');
+    var sv = ssh ? ssh.getDataRange().getValues() : [];
+    var shk = sv.length ? sv[0].map(_mtKey) : [];
+    var sFY = shk.indexOf('FY'), sM = shk.indexOf('MONTH'), sT = shk.indexOf('MONTHLYTARGET'),
+        sMode = shk.indexOf('ACTIVEMODE'), sC = shk.indexOf('CUSTOM');
+    if (sFY >= 0 && sM >= 0 && sT >= 0) {
+      for (var q = 1; q < sv.length; q++) {                       // the last matching row wins
+        if (_mtMonthOf(sv[q][sM]) !== mIdx || _mtFyMatch(sv[q][sFY], fyStart) !== true) continue;
+        var lakh = _mtNum(sv[q][sT]);
+        if (lakh > 10000) lakh = lakh / 100000;                   // typed in rupees by mistake
+        storeTarget = Math.max(0, Math.round(lakh * 100000));
+        var md = sMode < 0 ? '' : (sv[q][sMode] === 1 ? '100%' : String(sv[q][sMode]).trim().toUpperCase());   // "100%" is stored as the number 1
+        var is90 = md === '90%' || md === '0.9';                  // older rows: 90% = custom at 90%
+        storeMode = md === '100%' ? '100%' : ((md === 'CUSTOM' || is90) ? 'CUSTOM' : 'ASPIRED');
+        var cp = sC >= 0 ? _mtNum(sv[q][sC]) : 0;
+        storeCustomPct = (cp >= 1 && cp <= 300) ? cp : 90;
+      }
+    }
+  } catch (e) { storeError = 'Could not read the store monthly target: ' + e.message; }
+
   var out = Object.keys(people).map(function (k) {
     var pr = people[k];
     pr.orders = Object.keys(pr._so).length;
@@ -5869,7 +5896,8 @@ function handleMonthlyTargets(p) {
   }).sort(function (a, b) { return b.invoiced - a.invoiced; });
 
   return { ok: true, month: mk, monthName: monthName, invoiceTab: invoiceTab, invoiceError: invoiceError, invoiceDated: invoiceDated, invoiceHasSO: invoiceHasSO,
-           targetTab: targetTab, targetError: targetError, people: out, scriptVersion: SCRIPT_VERSION };
+           targetTab: targetTab, targetError: targetError,
+           storeTarget: storeTarget, storeMode: storeMode, storeCustomPct: storeCustomPct, storeError: storeError, people: out, scriptVersion: SCRIPT_VERSION };
 }
 
 // ─── BIRTHDAY / ANNIVERSARY OFFER LOCK ────────────────────────────────────────
