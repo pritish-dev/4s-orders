@@ -5754,8 +5754,7 @@ function _leagueStdFinish(built, frozen){
     blueCap:(blueCap&&blueCap.auto.completed>0)?blueCap:null, leader, frozen:!!frozen };
 }
 // Orange Cap — the league player with the highest bill sales value in the calendar
-// month: ALL their bills invoiced that month, i.e. exactly their Monthly Target
-// screen figure. Order status, late-closed bills carried from an earlier month and
+// month: ALL their bills invoiced that month. Order status, late-closed bills carried from an earlier month and
 // frozen weeks only affect points, never the cap. A tie goes to the higher % of
 // target. Null until the month's Monthly Target data is loaded.
 // From LEAGUE_RULES2_FROM on (`soIdx` given) bills of B2B / FREE STOCK orders are left out.
@@ -6655,6 +6654,60 @@ function _lakh(n){ return '₹'+((Number(n)||0)/100000).toFixed(2)+' L'; }
 // uses this one function so the figures always match.
 function monthBillTotal(d){ return ((d&&d.people)||[]).reduce((s,r)=>s+(Number(r&&r.invoiced)||0),0); }
 function monthTargetTotal(d){ return ((d&&d.people)||[]).reduce((s,r)=>s+(Number(r&&r.target)||0),0); }
+// ── Who a bill is assigned to (Monthly Target section) ────────────────────
+// A bill of a B2B order is not the salesperson's: it goes to the "B2B" category,
+// unless the bill is in the name of one of the people below, who keep their B2B
+// bills. A bill of a FREE STOCK order is nobody's: it always goes to "FREE STOCK".
+// The order is found by Sales Order No ↔ the order's WON. Each list is ONE person
+// under different names. Keep in step with the CRM's services/bill_assignment.py.
+const B2B_KEEP_PEOPLE = [['NAZRIN','NAZREEN'], ['SKS','SUBRAT'], ['BKD','BIREN']];
+const BILL_CATEGORIES = ['B2B','FREE STOCK'];
+const BILL_ASSIGN_NOTE = 'Bills of B2B orders are under B2B (except those of NAZRIN, SKS and BKD) and bills of FREE STOCK orders under FREE STOCK, not under a salesperson.';
+// Index in B2B_KEEP_PEOPLE of the person a name belongs to, or -1.
+function b2bKeepIdx(name){
+  const words = String(name||'').toUpperCase().split(/\s+/).map(w=>w.replace(/[^A-Z]/g,'')).filter(Boolean);
+  const all = words.concat(words.join(''));
+  return B2B_KEEP_PEOPLE.findIndex(g=>g.some(a=>all.indexOf(a)>=0));
+}
+// The month's target data with every bill under its rightful row. Only moves bills
+// between rows: the month's TOTAL (monthBillTotal) never changes.
+function assignBills(d, soIdx){
+  if(!d || !Array.isArray(d.people)) return d;
+  const cats = {}, keep = {}, rows = [];
+  const catRow = name => cats[name] || (cats[name] = { key:name, name, category:true, target:0, targetLakh:0, hasTarget:false, invoiced:0, orders:0, weekly:{}, lines:[] });
+  d.people.forEach(src=>{
+    const ki = b2bKeepIdx(src.name||src.key);
+    let r = { ...src };
+    if(Array.isArray(src.lines)){
+      const moved = {}; r.lines = [];
+      src.lines.forEach(l=>{
+        const o = soIdx && soIdx.get(String(l&&l[0]!=null?l[0]:'').trim().toUpperCase());
+        const cat = isFreeStock(o) ? 'FREE STOCK' : (isB2B(o) && ki<0) ? 'B2B' : '';
+        if(!cat){ r.lines.push(l); return; }
+        catRow(cat).lines.push(l); moved[cat] = (moved[cat]||0) + (Number(l[2])||0);
+      });
+      Object.keys(moved).forEach(c=>{ const v=Math.round(moved[c]); r.invoiced=(Number(r.invoiced)||0)-v; cats[c].invoiced+=v; });
+      if(src.lines.length && !r.lines.length && !r.hasTarget && Math.abs(r.invoiced)<=1){   // every bill moved away
+        const c = Object.keys(moved)[0]; if(c) cats[c].invoiced += r.invoiced;              // keep the rounding rupee
+        return;
+      }
+    }
+    if(ki>=0 && keep[ki]){                       // the same person under the other name
+      const a = keep[ki], main = !a.hasTarget && r.hasTarget ? r : a;
+      const both = { target:(Number(a.target)||0)+(Number(r.target)||0), targetLakh:(Number(a.targetLakh)||0)+(Number(r.targetLakh)||0),
+        hasTarget:!!(a.hasTarget||r.hasTarget), invoiced:(Number(a.invoiced)||0)+(Number(r.invoiced)||0), orders:(Number(a.orders)||0)+(Number(r.orders)||0),
+        lines: Array.isArray(a.lines)&&Array.isArray(r.lines) ? a.lines.concat(r.lines) : undefined, key:main.key, name:main.name };
+      const weekly = { ...(a.weekly||{}) }; Object.keys(r.weekly||{}).forEach(w=>{ weekly[w]=(Number(weekly[w])||0)+(Number(r.weekly[w])||0); });
+      Object.assign(a, both, { weekly });
+      return;
+    }
+    if(ki>=0) keep[ki] = r;
+    rows.push(r);
+  });
+  const people = rows.concat(BILL_CATEGORIES.filter(c=>cats[c]).map(c=>cats[c]));
+  people.forEach(r=>{ r.pct = Number(r.target)>0 ? Math.round(r.invoiced/r.target*1000)/10 : null; });
+  return { ...d, people };
+}
 // Week-by-week bill sales of the month for the 4S Premier League monthly page —
 // EVERY bill in the Monthly Target section, by invoice date (days 1–7 = week 1,
 // 8–14 = week 2, …, 29+ = week 5), per salesperson row. For every row the weeks
@@ -6780,13 +6833,15 @@ async function sharePdfReport(doc, fname, text, showToast){
 // Target: OPS "Incentive_Quaterly_Targets" (in lakh). Achievement: the sum of
 // Taxable Value per Sales Executive Name in OPS "SALE INVOICE - <Month>".
 function MonthlyTargetScreen({ctx}) {
-  const {nav, monthTargets, loadMonthlyTargets} = ctx;
+  const {nav, monthTargets, loadMonthlyTargets, orders} = ctx;
   const [off,setOff] = useState(0);
   const mo = leagueMonth(off);
   useEffect(()=>{ loadMonthlyTargets(mo.monthKey, {silent:true}); },[mo.monthKey]);
   const st = (monthTargets||{})[mo.monthKey] || {};
-  const d  = st.data;
+  const soIdx = React.useMemo(()=>leagueSoIndex(orders),[orders]);
+  const d  = React.useMemo(()=>assignBills(st.data, soIdx),[st.data, soIdx]);   // B2B / FREE STOCK bills under their own category
   const people = ((d&&d.people)||[]).slice().sort((a,b)=>{
+    if (!!a.category !== !!b.category) return a.category ? 1 : -1;      // categories last
     if (!!b.hasTarget !== !!a.hasTarget) return b.hasTarget ? 1 : -1;
     return ((b.pct==null?-1:b.pct)-(a.pct==null?-1:a.pct)) || (b.invoiced-a.invoiced);
   });
@@ -6800,7 +6855,7 @@ function MonthlyTargetScreen({ctx}) {
     const doc = buildTablePDF({ title:'Monthly Target vs Achieved - '+mo.label, subtitle:'4S Interiors · per sales executive',
       cols:[{h:'Sales Executive',w:40},{h:'Target',w:22,align:'right'},{h:'Achieved',w:22,align:'right'},{h:'%',w:14,align:'right'}],
       rows, bold:[rows.length-1],
-      note:'Achieved = sum of Taxable Value per Sales Executive in '+((d&&d.invoiceTab)||'SALE INVOICE')+'. Target from '+((d&&d.targetTab)||'Incentive_Quaterly_Targets')+'.' });
+      note:'Achieved = sum of Taxable Value per Sales Executive in '+((d&&d.invoiceTab)||'SALE INVOICE')+'. Target from '+((d&&d.targetTab)||'Incentive_Quaterly_Targets')+'. '+BILL_ASSIGN_NOTE });
     sharePdfReport(doc, 'Monthly-Target-'+mo.monthKey+'.pdf', 'Monthly Target vs Achieved - '+mo.label, ctx.showToast);
   }
   function monthlyTargetText(){
@@ -6887,7 +6942,7 @@ function MonthlyTargetScreen({ctx}) {
             </div>
           )}
           {d && people.length>0 && <button onClick={shareMonthlyTargetPDF} style={{width:'100%',height:38,marginTop:10,borderRadius:8,border:'none',background:'#25d366',color:'#fff',fontSize:13,fontWeight:800,cursor:'pointer'}}>Share table (PDF) on WhatsApp</button>}
-          {d && <div style={{marginTop:10,fontSize:10.5,color:T.ink4,lineHeight:1.5}}>Achieved = sum of <b>Taxable Value</b> per Sales Executive in <b>{d.invoiceTab||'SALE INVOICE - '+mo.label.split(' ')[0]}</b>. Target from <b>{d.targetTab||'Incentive_Quaterly_Targets'}</b> (in lakh).{st.at?' Fetched '+_fetchedAtTxt(st.at)+'.':''}{st.loading?' Refreshing…':''}</div>}
+          {d && <div style={{marginTop:10,fontSize:10.5,color:T.ink4,lineHeight:1.5}}>Achieved = sum of <b>Taxable Value</b> per Sales Executive in <b>{d.invoiceTab||'SALE INVOICE - '+mo.label.split(' ')[0]}</b>. Target from <b>{d.targetTab||'Incentive_Quaterly_Targets'}</b> (in lakh). {BILL_ASSIGN_NOTE}{st.at?' Fetched '+_fetchedAtTxt(st.at)+'.':''}{st.loading?' Refreshing…':''}</div>}
         </div>
         <div style={{height:28}}/>
       </div>
@@ -7283,7 +7338,7 @@ function LeagueScreen({ctx}) {
   })();
   // Week-wise bill sales of EVERY bill (adds up to the Monthly Target TOTAL), with
   // the part that counts for points and the orders still to be completed.
-  const billWeeks = React.useMemo(()=>leagueBillBreakdown(moTgt.data, mo.weeks.length, soIdx, billGodown, teams),
+  const billWeeks = React.useMemo(()=>leagueBillBreakdown(assignBills(moTgt.data, soIdx), mo.weeks.length, soIdx, billGodown, teams),
     [moTgt.data, mo.monthKey, soIdx, billGodown, teams]);
   const [billOpen,setBillOpen] = useState('');     // row key whose not-counted orders are expanded
   const tgtPeople = ((((monthTargets||{})[mo.monthKey]||{}).data)||{}).people || [];
@@ -7809,7 +7864,7 @@ function LeagueScreen({ctx}) {
                 <div style={{fontSize:12,fontWeight:800,color:T.ink}}>📅 Bill sales week-wise · {mo.label}</div>
                 <div style={{fontSize:14,fontWeight:900,fontFamily:T.mono,color:T.ink}}>{_fmtAmt(BW.total)}</div>
               </div>
-              <div style={{fontSize:9.5,color:T.ink4,lineHeight:1.45,marginTop:1}}>Every bill generated (by invoice date). The weeks of every salesperson add up to their Monthly Target figure, and the total is the <b>Monthly Target TOTAL</b>. Points count only bills whose order is <b>Complete (Installation Done)</b> or <b>Delivered</b> / <b>Partial Delivery</b>{billGodown?' or at the godown':''}.</div>
+              <div style={{fontSize:9.5,color:T.ink4,lineHeight:1.45,marginTop:1}}>Every bill generated (by invoice date). The weeks of every salesperson add up to their Monthly Target figure, and the total is the <b>Monthly Target TOTAL</b>. Bills of B2B and Free Stock orders are on their own rows. Points count only bills whose order is <b>Complete (Installation Done)</b> or <b>Delivered</b> / <b>Partial Delivery</b>{billGodown?' or at the godown':''}.</div>
               <div style={{overflowX:'auto',marginTop:8}}>
                 <table style={{width:'100%',borderCollapse:'collapse',minWidth:300+nW*40}}>
                   <thead><tr style={{borderBottom:`1.5px solid ${T.ink}`}}>
