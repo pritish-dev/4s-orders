@@ -6654,6 +6654,18 @@ function _lakh(n){ return '₹'+((Number(n)||0)/100000).toFixed(2)+' L'; }
 // uses this one function so the figures always match.
 function monthBillTotal(d){ return ((d&&d.people)||[]).reduce((s,r)=>s+(Number(r&&r.invoiced)||0),0); }
 function monthTargetTotal(d){ return ((d&&d.people)||[]).reduce((s,r)=>s+(Number(r&&r.target)||0),0); }
+// The store's Monthly Target (the official 100% figure set in the CRM), 0 = not set.
+// The showroom's achieved % is ALWAYS worked out on this, whatever target is active.
+function monthStoreTarget(d){ return Number(d&&d.storeTarget)||0; }
+// Aspired Target = the target in force for the month: the Monthly Target itself
+// (100%), the Custom % of it, or else the sum of the individual targets.
+function monthAspiredTarget(d){
+  const st = monthStoreTarget(d);
+  if(st>0 && d.storeMode==='100%') return st;
+  if(st>0 && d.storeMode==='CUSTOM' && Number(d.storeCustomPct)>0) return Math.round(st*Number(d.storeCustomPct)/100);
+  return monthTargetTotal(d);
+}
+function storeTargetPct(achieved, storeTarget){ return storeTarget>0 ? Math.round(achieved/storeTarget*1000)/10 : null; }
 // ── Who a bill is assigned to (Monthly Target section) ────────────────────
 // A bill of a B2B order is not the salesperson's: it goes to the "B2B" category,
 // unless the bill is in the name of one of the people below, who keep their B2B
@@ -6847,7 +6859,9 @@ function MonthlyTargetScreen({ctx}) {
   });
   const totT = monthTargetTotal(d);
   const totA = monthBillTotal(d);
-  const totP = totT>0 ? Math.round(totA/totT*1000)/10 : null;
+  const totS = monthStoreTarget(d);          // the store's Monthly Target — the base of the showroom's %
+  const totP = storeTargetPct(totA, totS);
+  const totNote = totS>0 ? 'The showroom\'s achieved % is on the Monthly Target of ' : (d && (d.storeTarget===undefined || d.storeError)) ? 'The Monthly Target could not be read, so the showroom\'s achieved % is not shown — refresh to try again.' : 'No Monthly Target is set for this month in the CRM, so the showroom\'s achieved % is not shown.';
   const pctColor = pc => pc==null ? T.ink4 : (pc>=100 ? T.ok : (pc>=70 ? '#e07b1a' : T.bad));
   function shareMonthlyTargetPDF(){
     const rows = people.map(r=>[r.name, r.hasTarget?_lakhPdf(r.target):'-', _lakhPdf(r.invoiced), r.pct==null?'-':r.pct+'%']);
@@ -6855,7 +6869,7 @@ function MonthlyTargetScreen({ctx}) {
     const doc = buildTablePDF({ title:'Monthly Target vs Achieved - '+mo.label, subtitle:'4S Interiors · per sales executive',
       cols:[{h:'Sales Executive',w:40},{h:'Target',w:22,align:'right'},{h:'Achieved',w:22,align:'right'},{h:'%',w:14,align:'right'}],
       rows, bold:[rows.length-1],
-      note:'Achieved = sum of Taxable Value per Sales Executive in '+((d&&d.invoiceTab)||'SALE INVOICE')+'. Target from '+((d&&d.targetTab)||'Incentive_Quaterly_Targets')+'. '+BILL_ASSIGN_NOTE });
+      note:totNote+(totS>0?_lakhPdf(totS)+'.':'')+' Achieved = sum of Taxable Value per Sales Executive in '+((d&&d.invoiceTab)||'SALE INVOICE')+'. Target from '+((d&&d.targetTab)||'Incentive_Quaterly_Targets')+'. '+BILL_ASSIGN_NOTE });
     sharePdfReport(doc, 'Monthly-Target-'+mo.monthKey+'.pdf', 'Monthly Target vs Achieved - '+mo.label, ctx.showToast);
   }
   function monthlyTargetText(){
@@ -6863,6 +6877,7 @@ function MonthlyTargetScreen({ctx}) {
     people.forEach(r=>L.push('• *'+r.name+'*: Target '+(r.hasTarget?_lakh(r.target):'—')+' | Achieved '+_lakh(r.invoiced)+' | '+(r.pct==null?'—':r.pct+'%')));
     L.push('');
     L.push('*TOTAL*: Target '+(totT>0?_lakh(totT):'—')+' | Achieved '+_lakh(totA)+' | '+(totP==null?'—':totP+'%'));
+    L.push('_'+totNote+(totS>0?_lakh(totS)+'.':'')+'_');
     L.push('_Achieved = taxable value invoiced (SALE INVOICE)._');
     return L.join('\n');
   }
@@ -6942,7 +6957,7 @@ function MonthlyTargetScreen({ctx}) {
             </div>
           )}
           {d && people.length>0 && <button onClick={shareMonthlyTargetPDF} style={{width:'100%',height:38,marginTop:10,borderRadius:8,border:'none',background:'#25d366',color:'#fff',fontSize:13,fontWeight:800,cursor:'pointer'}}>Share table (PDF) on WhatsApp</button>}
-          {d && <div style={{marginTop:10,fontSize:10.5,color:T.ink4,lineHeight:1.5}}>Achieved = sum of <b>Taxable Value</b> per Sales Executive in <b>{d.invoiceTab||'SALE INVOICE - '+mo.label.split(' ')[0]}</b>. Target from <b>{d.targetTab||'Incentive_Quaterly_Targets'}</b> (in lakh). {BILL_ASSIGN_NOTE}{st.at?' Fetched '+_fetchedAtTxt(st.at)+'.':''}{st.loading?' Refreshing…':''}</div>}
+          {d && <div style={{marginTop:10,fontSize:10.5,color:T.ink4,lineHeight:1.5}}>{totNote}{totS>0?<><b>{_lakh(totS)}</b>.</>:null} Achieved = sum of <b>Taxable Value</b> per Sales Executive in <b>{d.invoiceTab||'SALE INVOICE - '+mo.label.split(' ')[0]}</b>. Target from <b>{d.targetTab||'Incentive_Quaterly_Targets'}</b> (in lakh). {BILL_ASSIGN_NOTE}{st.at?' Fetched '+_fetchedAtTxt(st.at)+'.':''}{st.loading?' Refreshing…':''}</div>}
         </div>
         <div style={{height:28}}/>
       </div>
@@ -7244,9 +7259,7 @@ function LeagueScreen({ctx}) {
         if(m.weeks.every(w=>ws0[w.startISO])){
           const cap=computeWeek(orders, league, teamsM, { year:m.year, month:m.month, startISO:m.startISO, endISO:m.endISO, days:m.dim }, leadMap, billM);
           const players={}; cap.teams.forEach(t=>t.players.forEach(p=>{ players[p.name]={ completed:p.auto.completed||0, billTarget:p.auto.billTarget||0, bill:p.auto.bill||0 }; }));
-          let target=0; const seen={};
-          cap.teams.forEach(t=>t.players.forEach(p=>{ const tr=targetRowFor(d.people, p); if(!tr || seen[tr.key||tr.name]) return; seen[tr.key||tr.name]=1; if(tr.target>0) target+=tr.target; }));
-          outM[m.monthKey]={ v:leagueRules2(m.monthKey)?3:1, players, target, achieved: monthBillTotal(d) };
+          outM[m.monthKey]={ v:leagueRules2(m.monthKey)?3:1, players, target:monthAspiredTarget(d), storeTarget:monthStoreTarget(d), achieved: monthBillTotal(d) };
         }
       }
       if(pendingW.length) break;                 // freeze later months after these are stored
@@ -7375,17 +7388,20 @@ function LeagueScreen({ctx}) {
       return { best, names: rows.filter(p=>val(p)===best).map(p=>p.name), all: vs.every(v=>v===best) };
     };
     const d = moTgt.data;
-    // Target = the league players' monthly targets. Achieved = the ENTIRE bill sales
-    // of the month (taxable value invoiced, every row of the Monthly Target section,
-    // Delivery at Godown included) — the same total as the Monthly Target screen.
-    let target=0; const seen={};
-    ps.forEach(p=>{ const tr = d ? targetRowFor(d.people, p) : null; if(!tr || seen[tr.key||tr.name]) return;
-      seen[tr.key||tr.name]=1;
-      if(tr.target>0) target += tr.target; });
+    // Aspired target = the month's active target (Monthly Target or Custom Target).
+    // Achieved = the ENTIRE bill sales of the month (taxable value invoiced, every row
+    // of the Monthly Target section, Delivery at Godown included) — the same total as
+    // the Monthly Target screen. Its % is always on the store's Monthly Target.
+    let target = monthAspiredTarget(d), storeTarget = monthStoreTarget(d);
     let achieved = monthBillTotal(d);         // exactly the Monthly Target screen's TOTAL
-    // A frozen month keeps the target / achieved it was closed with.
+    // A frozen month keeps the figures it was closed with. Months frozen before the
+    // Monthly Target was stored take both targets from the CRM's saved setting.
     const msn = mstd.monthSnap;
-    if(msn){ if(msn.target!=null) target = Number(msn.target)||0; if(msn.achieved!=null) achieved = Number(msn.achieved)||0; }
+    if(msn){
+      if(msn.achieved!=null) achieved = Number(msn.achieved)||0;
+      if(Number(msn.storeTarget)>0){ storeTarget = Number(msn.storeTarget); target = Number(msn.target)||0; }
+      else if(msn.target!=null && !(storeTarget>0)) target = Number(msn.target)||0;
+    }
     const manNeg = p => (Number(p.man.followupMissed)||0)+(Number(p.auto.leadFollowMiss)||0)+(Number(p.man.timingPenalty)||0)+(Number(p.man.dressCode)||0);
     const ordNeg = p => DISCIPLINE_RULES.reduce((s2,x)=>s2+(Number(p.disc[x.key])||0),0);
     const negOf = {}, updNegOf = {}, rules2 = leagueRules2(mo.monthKey);
@@ -7393,7 +7409,7 @@ function LeagueScreen({ctx}) {
     const negPts = p => negOf[p.name]!==undefined ? negOf[p.name] : Math.abs((Number(p.man.followupMissed)||0)*PTS.followupMissed + (Number(p.man.timingPenalty)||0)*PTS.timingPenalty + (Number(p.man.dressCode)||0)*PTS.dressCode) + Math.abs((Number(p.auto.leadFollowMiss)||0)*PTS.leadFollowup) + Math.abs(Number(p.disc.pts)||0);
     const ties = mstd.weekResults.filter(r=>r.done && !r.winner).length;
     return {
-      target, achieved, pct: target>0 ? Math.round(achieved/target*1000)/10 : null, ties,
+      target, storeTarget, achieved, pct: storeTargetPct(achieved, storeTarget), ties,
       reviews:  top(p=>Number(p.man.reviews)||0, 1),
       // Orders booked this month by each salesperson — B2B and FREE STOCK excluded
       // (leagueAuto skips them), cancelled / draft orders not counted.
@@ -7419,8 +7435,9 @@ function LeagueScreen({ctx}) {
     const S=monthSummary; if(!S) return;
     const nm=x=>x.names.join(' & ');
     const rows=[
-      ['Monthly Bill Sales Target', S.target>0?_lakhPdf(S.target):'-', ''],
-      ['Achieved Bill Sales', _lakhPdf(S.achieved)+(S.pct!=null?'  ('+S.pct+'%)':''), 'Entire showroom bill sales, incl. Delivery at Godown'],
+      ['Monthly Target', S.storeTarget>0?_lakhPdf(S.storeTarget):'Not set', ''],
+      ['Aspired Target', S.target>0?_lakhPdf(S.target):'-', ''],
+      ['Achieved Bill Sales', _lakhPdf(S.achieved)+(S.pct!=null?'  ('+S.pct+'%)':''), 'Entire showroom bill sales, incl. Delivery at Godown'+(S.pct!=null?'. % of the Monthly Target':'')],
       ['Score line (weeks won)', wa.team.name+'  '+wa.weeks+' - '+wb.weeks+'  '+wb.team.name, S.ties?S.ties+' week(s) tied':''],
       ['Champions of the Month', mstd.champion?mstd.champion.name:'Tied - no champion', ''],
       ['Orange Cap', mstd.orangeCap?mstd.orangeCap.name:'-', mstd.orangeCap?'Highest bill sales: '+_lakhPdf(mstd.orangeCap.auto.bill):'Highest bill sales'],
@@ -7435,15 +7452,16 @@ function LeagueScreen({ctx}) {
     rows.push(['Most negative marks', S.negative&&S.negative.best>0?nm(S.negative):'None', S.negative&&S.negative.best>0?'-'+S.negative.best+' pts':'']);
     rows.push(['Salesman of the Month', somShown||'TBD', '']);
     const doc = buildTablePDF({ title:'4S Premier League - '+mo.label, subtitle:'Month summary · '+wa.team.name+' vs '+wb.team.name,
-      cols:[{h:'Category',w:34},{h:'Result',w:36},{h:'Details',w:40}], rows, bold:[1,3] });
+      cols:[{h:'Category',w:34},{h:'Result',w:36},{h:'Details',w:40}], rows, bold:[2,4] });
     sharePdfReport(doc, '4SPL-Summary-'+mo.monthKey+'.pdf', '4S Premier League - '+mo.label+' summary', ctx.showToast);
   }
   function monthSummaryText(){
     const S=monthSummary; if(!S) return '';
     const nm=x=>x.names.join(' & ');
     const L=['🏏 *4S Premier League — '+mo.label+' Summary*',''];
-    L.push('🎯 Monthly Bill Sales Target: *'+(S.target>0?_lakh(S.target):'—')+'*');
-    L.push('🧾 Achieved Bill Sales (incl. Delivery at Godown): *'+_lakh(S.achieved)+'*'+(S.pct!=null?' ('+S.pct+'%)':''));
+    L.push('🎯 Monthly Target: *'+(S.storeTarget>0?_lakh(S.storeTarget):'Not set')+'*');
+    L.push('🚀 Aspired Target: *'+(S.target>0?_lakh(S.target):'—')+'*');
+    L.push('🧾 Achieved Bill Sales (incl. Delivery at Godown): *'+_lakh(S.achieved)+'*'+(S.pct!=null?' ('+S.pct+'% of Monthly Target)':''));
     L.push('📊 Score line: *'+wa.team.name+' '+wa.weeks+' – '+wb.weeks+' '+wb.team.name+'*'+(S.ties?' ('+S.ties+' tied)':''));
     L.push('🏆 Champions of the Month: *'+(mstd.champion?mstd.champion.name:'Tied — no champion')+'*');
     L.push('🧢 Orange Cap (highest bill sales): *'+(mstd.orangeCap?mstd.orangeCap.name+'* — '+_lakh(mstd.orangeCap.auto.bill):'—*'));
@@ -7684,8 +7702,9 @@ function LeagueScreen({ctx}) {
                 <div style={{fontSize:9.5,fontWeight:800,letterSpacing:1.2,opacity:.85}}>📊 MONTH SUMMARY</div>
                 <div style={{fontSize:16,fontWeight:900}}>{mo.label} · all weeks closed</div>
               </div>
-              <Row icon="🎯" label="Monthly bill sales target" value={S.target>0?_fmtAmt(S.target):'—'}/>
-              <Row icon="🧾" label="Achieved bill sales" sub={'= Monthly Target screen TOTAL · incl. Delivery at Godown'+(moTgt.at?' · fetched '+_fetchedAtTxt(moTgt.at):'')} value={_fmtAmt(S.achieved)+(S.pct!=null?' · '+S.pct+'%':'')} color={S.pct!=null&&S.pct>=100?T.ok:T.ink}/>
+              <Row icon="🎯" label="Monthly target" value={S.storeTarget>0?_fmtAmt(S.storeTarget):'Not set'}/>
+              <Row icon="🚀" label="Aspired target" value={S.target>0?_fmtAmt(S.target):'—'}/>
+              <Row icon="🧾" label="Achieved bill sales" sub={'% of Monthly Target · incl. Delivery at Godown'+(moTgt.at?' · fetched '+_fetchedAtTxt(moTgt.at):'')} value={_fmtAmt(S.achieved)+(S.pct!=null?' · '+S.pct+'%':'')} color={S.pct!=null&&S.pct>=100?T.ok:T.ink}/>
               <Row icon="🏏" label="Score line" sub={'weeks won'+(S.ties?' · '+S.ties+' tied':'')} value={<span>{ta.team.name.replace('4S ','')} <span style={{fontFamily:T.mono}}>{ta.weeks} – {tb.weeks}</span> {tb.team.name.replace('4S ','')}</span>}/>
               <Row icon="🏆" label="Champions of the month" value={mstd.champion?mstd.champion.name:'Tied — no champion'} color={mstd.champion?mstd.champion.accent:T.ink3}/>
               <Row icon="🧢" label="Orange Cap" sub="highest bill sales" value={mstd.orangeCap?<>{mstd.orangeCap.name}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{_fmtAmt(mstd.orangeCap.auto.bill)}</div></>:'—'} color="#e07b1a"/>
