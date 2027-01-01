@@ -6503,12 +6503,13 @@ function leagueNegSummary(mstd, PTS){
   const rows = [];
   mstd.monthStd.teams.forEach(team=>team.players.forEach(pl=>{
     const counts = {}; LEAGUE_NEG_TYPES.forEach(t=>counts[t.key]=0);
+    let uniformPts = 0;                                    // points deducted for dress code alone
     const weeks = mstd.weekResults.map(r=>{
       let p = null; r.std.teams.forEach(t=>t.players.forEach(x=>{ if(x.name===pl.name) p = x; }));
       if(!p) return 0;
       const man = p.man||{}, auto = p.auto||{}, disc = p.disc||{};
       let pts = 0;
-      const add = (key, n, each) => { n = Number(n)||0; const v = n*(Number(each)||0); if(n>0 && v<0){ counts[key] += n; pts += v; } };
+      const add = (key, n, each) => { n = Number(n)||0; const v = n*(Number(each)||0); if(n>0 && v<0){ counts[key] += n; pts += v; if(key==='dressCode') uniformPts += v; } };
       add('followupMissed', man.followupMissed, PTS.followupMissed);
       add('timingPenalty',  man.timingPenalty,  PTS.timingPenalty);
       add('dressCode',      man.dressCode,      PTS.dressCode);
@@ -6518,10 +6519,41 @@ function leagueNegSummary(mstd, PTS){
       [man.targetAdj, p.targetWeekPts].forEach(v=>{ if(Number(v)<0){ counts.targetCut++; pts += Number(v); } });
       return pts;
     });
-    rows.push({ name:pl.name, team, counts, weeks,
+    rows.push({ name:pl.name, team, counts, weeks, uniformPts,
       marks: LEAGUE_NEG_TYPES.reduce((s,t)=>s+counts[t.key],0), pts: weeks.reduce((a,b)=>a+b,0) });
   }));
   return rows.sort((a,b)=>(a.pts-b.pts)||(b.marks-a.marks));
+}
+// Every line behind a player's points in one league week: count × points for each
+// scoring item, the target award and each deduction. The lines always add up to
+// p.pts — if a closed week was scored with other point weights than today's, the
+// difference is shown as its own line.
+function leaguePtsLines(p, PTS, negOn, decided){
+  const auto = p.auto||{}, man = p.man||{}, disc = p.disc||{}, out = [];
+  const neg = k => -Math.abs(Number(PTS[k])||0), r1 = v => Math.round(v*100)/100;
+  const add = (label, n, each) => { n = Number(n)||0; each = Number(each)||0; if(n) out.push({ label, calc:n+' × '+(each<0?'−'+Math.abs(each):each), pts:r1(n*each) }); };
+  add('Sales conversion (orders booked)', auto.orderCount, PTS.salesConv);
+  add('Reviews', man.reviews, PTS.review);
+  add('Happy calling', auto.happyCalls, PTS.happyCalling);
+  add('Lead conversion — booked', auto.leadConv, PTS.leadBooked);
+  add('Lead conversion — installed (extra)', auto.leadDone, PTS.leadCompleted);
+  const tg = auto.tgt, tp = Number(p.targetWeekPts)||0;
+  if(tg && Number(tg.target)>0) out.push({ label: tg.monthly ? 'Monthly target' : 'Weekly target',
+    calc: _fmtAmt(tg.achieved)+' of '+_fmtAmt(tg.target)+' · '+Math.floor(tg.achieved/tg.target*1000)/10+'%'+(tp ? '' : tg.met ? (decided ? ' · met, no points applied' : ' · met, added when the week closes') : ' · not met'), pts:tp });
+  else if(tp) out.push({ label:'Target achieved', calc:'', pts:tp });
+  if(Number(man.targetAdj)) out.push({ label:'Extra points by admin', calc:'', pts:Number(man.targetAdj) });
+  add('Missed follow-ups (orders)', man.followupMissed, PTS.followupMissed);
+  add('Timing', man.timingPenalty, PTS.timingPenalty);
+  add('Uniform / dress code', man.dressCode, PTS.dressCode);
+  add('Leads lost', auto.leadLost, neg('leadLost'));
+  add('Lead follow-ups missed', auto.leadFollowMiss, neg('leadFollowup'));
+  DISCIPLINE_RULES.forEach(x=>{ const n = Number(disc[x.key])||0; if(!n) return;
+    if(!negOn && !Number(disc.pts)) out.push({ label:x.label, calc:n+' · minus points off this week', pts:0 });
+    else add(x.label, n, neg(x.ptsKey)); });
+  const diff = r1((Number(p.pts)||0) - out.reduce((s,l)=>s+l.pts,0));
+  if(diff) out.push({ label:'Adjustment (point values when the week was closed)', calc:'', pts:diff });
+  if(!out.length) out.push({ label:'No points this week', calc:'', pts:0 });
+  return out;
 }
 // The whole monthly season. Runs every weekly battle inside the month, tallies
 // how many weeks each team won, and crowns the month's champion (most weeks
@@ -6569,7 +6601,7 @@ const SOM_CRITERIA = [
   { key:'orders',    label:'Orders',            short:'Orders',  hint:'most orders booked (excl. B2B)', dir:1 },
   { key:'sales',     label:'Sales value',       short:'Sales',   hint:'highest net basic booked',      dir:1 },
   { key:'reviews',   label:'Reviews',           short:'Reviews', hint:'most reviews',                  dir:1 },
-  { key:'negatives', label:'Negative markings', short:'Neg.',    hint:'fewest missed follow-ups, timing & dress-code marks', dir:-1 },
+  { key:'negatives', label:'Negative markings', short:'Neg.',    hint:'fewest negative points in every category (from December 2026)', dir:-1 },
   { key:'target',    label:'Target achieved',   short:'Target',  hint:'bill sales (taxable, order Complete) ÷ monthly target', dir:1 },
 ];
 const SOM_DEFAULT_W = { orders:20, sales:25, reviews:15, negatives:15, target:25 };
@@ -6584,10 +6616,12 @@ function targetRowFor(people, pl){
   return (people||[]).find(r=>String(r.key||'').toLowerCase()===m)
       || (people||[]).find(r=>String(r.name||'').toLowerCase().includes(m)) || null;
 }
-function computeSOM(players, people, W, bill){
+// `negOf` (from LEAGUE_RULES2_FROM on): player → ALL negative points of the month, every
+// category of leagueNegSummary. Earlier months: count of the manual marks only.
+function computeSOM(players, people, W, bill, negOf){
   const rows = players.map(p=>{
     const tr  = targetRowFor(people, p);
-    const neg = (Number(p.man.followupMissed)||0)+(Number(p.auto.leadFollowMiss)||0)+(Number(p.man.timingPenalty)||0)+(Number(p.man.dressCode)||0);
+    const neg = negOf ? (negOf[p.name]||0) : (Number(p.man.followupMissed)||0)+(Number(p.auto.leadFollowMiss)||0)+(Number(p.man.timingPenalty)||0)+(Number(p.man.dressCode)||0);
     const pct = (tr && tr.target>0) ? leagueMonthBillOf(tr, bill, 31, 31)/tr.target*100 : null;
     return { name:p.name, team:p.team, captain:p.captain, tr, pts:{},
       raw:{ orders:p.auto.orderCount, sales:p.auto.basic, reviews:Number(p.man.reviews)||0, negatives:neg, target:pct } };
@@ -6865,7 +6899,9 @@ function LeagueAvatar({name, team, size=34, captain}) {
 }
 
 // One team's cricket-style scorecard.
-function LeagueTeamCard({team, isLeader, decided, pts}) {
+function LeagueTeamCard({team, isLeader, decided, pts, negOn}) {
+  const [calc,setCalc] = useState(true);          // the points calculation under every player
+  const sgn = v => (v>0?'+':v<0?'−':'')+Math.abs(v);
   const convPts  = (pts&&pts.leadBooked!=null) ? pts.leadBooked : LEAGUE_PTS.leadBooked;
   const convDone = (pts&&pts.leadCompleted!=null) ? pts.leadCompleted : LEAGUE_PTS.leadCompleted;
   return (
@@ -6904,7 +6940,8 @@ function LeagueTeamCard({team, isLeader, decided, pts}) {
           <span>Batter</span><span style={{textAlign:'center'}}>Ord</span><span style={{textAlign:'center'}} title="Happy calling — orders with a Happy Code (auto)">Hpy</span><span style={{textAlign:'center'}}>Rev</span><span style={{textAlign:'center'}} title={"Lead conversions — orders matched to a lead you added (auto, +"+convPts+" each on booking, +"+convDone+" more once Complete)"}>Conv</span><span style={{textAlign:'right'}}>Pts</span>
         </div>
         {team.players.map((p,i)=>(
-          <div key={p.name} style={{display:'grid',gridTemplateColumns:'1.5fr repeat(4,1fr) auto',gap:4,padding:'9px 12px',alignItems:'center',borderBottom:i<team.players.length-1?`1px solid ${T.line}`:'none'}}>
+          <div key={p.name} style={{borderBottom:i<team.players.length-1?`1px solid ${T.line}`:'none'}}>
+          <div style={{display:'grid',gridTemplateColumns:'1.5fr repeat(4,1fr) auto',gap:4,padding:'9px 12px',alignItems:'center'}}>
             <div style={{display:'flex',alignItems:'center',gap:8,minWidth:0}}>
               <LeagueAvatar name={p.name} team={team} size={30} captain={p.captain}/>
               <div style={{minWidth:0}}>
@@ -6919,12 +6956,29 @@ function LeagueTeamCard({team, isLeader, decided, pts}) {
             <span style={{textAlign:'center',fontFamily:T.mono,fontSize:12,fontWeight:800,color:p.auto.leadConv>0?T.green:T.ink2}} title={(p.auto.leadConv>0||p.auto.leadDone>0)?('+'+(p.auto.leadConv*convPts+p.auto.leadDone*convDone)+' pts from lead conversions ('+p.auto.leadDone+' installed)'):''}>{p.auto.leadConv}{p.auto.leadLost>0&&<span title={p.auto.leadLost+' lead'+(p.auto.leadLost===1?'':'s')+' Lost (not converted in 30 days) · '+(p.auto.leadLost*(-Math.abs(Number(pts&&pts.leadLost!=null?pts.leadLost:LEAGUE_PTS.leadLost)||0)))+' pts'} style={{display:'block',fontSize:9,fontWeight:800,color:T.bad}}>−{p.auto.leadLost}L</span>}{p.auto.leadFollowMiss>0&&<span title={p.auto.leadFollowMiss+' lead follow-up'+(p.auto.leadFollowMiss===1?'':'s')+' missed · '+(p.auto.leadFollowMiss*(-Math.abs(Number(pts&&pts.leadFollowup!=null?pts.leadFollowup:LEAGUE_PTS.leadFollowup)||0)))+' pts'} style={{display:'block',fontSize:9,fontWeight:800,color:T.bad}}>−{p.auto.leadFollowMiss}F</span>}</span>
             <span style={{textAlign:'right',fontFamily:T.mono,fontSize:14,fontWeight:900,color:team.accent}}>{p.pts}</span>
           </div>
+          {calc&&(
+            <div style={{margin:'0 12px 9px',padding:'6px 9px',background:T.paper2||'#f7f7f8',borderRadius:7,fontSize:10,lineHeight:1.7}}>
+              {leaguePtsLines(p, pts||LEAGUE_PTS, negOn, decided).map((l,k)=>(
+                <div key={k} style={{display:'flex',gap:8,alignItems:'baseline'}}>
+                  <span style={{flex:1,minWidth:0,color:T.ink3}}>{l.label}{l.calc&&<span style={{fontFamily:T.mono,color:T.ink4}}> · {l.calc}</span>}</span>
+                  <span style={{fontFamily:T.mono,fontWeight:800,color:l.pts<0?T.bad:l.pts>0?T.ok:T.ink4}}>{sgn(l.pts)}</span>
+                </div>
+              ))}
+              <div style={{display:'flex',justifyContent:'space-between',borderTop:`1px solid ${T.line}`,marginTop:3,paddingTop:2,fontWeight:800,color:T.ink}}><span>Total</span><span style={{fontFamily:T.mono}}>{sgn(p.pts)}</span></div>
+            </div>
+          )}
+          </div>
         ))}
+        <button onClick={()=>setCalc(v=>!v)} style={{width:'100%',padding:'7px 12px',border:'none',borderTop:`1px solid ${T.line}`,background:'#fff',color:T.ink3,fontSize:10.5,fontWeight:700,cursor:'pointer'}}>{calc?'Hide calculation ▲':'Show calculation ▼'}</button>
         {/* Sales-value % contribution line */}
         <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'8px 12px',background:T.paper2||'#f7f7f8',fontSize:11}}>
           <span style={{color:T.ink3,fontWeight:600}}>+ Bill sales % (team)</span>
           <span style={{fontFamily:T.mono,fontWeight:900,color:team.accent}}>+{team.salesPct}</span>
         </div>
+        {calc&&<div style={{padding:'0 12px 9px',background:T.paper2||'#f7f7f8',fontSize:10,color:T.ink4,lineHeight:1.6}}>
+          {team.weeklyTeamTarget>0&&<div>{_fmtAmt(team.teamTargetAch)} ÷ {_fmtAmt(team.weeklyTeamTarget)} ({team.targetMonthly?'entire monthly target':'weekly target'}) = {team.salesPct}% → {team.salesPct} points</div>}
+          <div style={{fontWeight:800,color:T.ink2}}>Team total: players {team.playerPts} + bill sales {team.salesPct} = {team.total}</div>
+        </div>}
       </div>
     </div>
   );
@@ -7225,7 +7279,8 @@ function LeagueScreen({ctx}) {
   const [billOpen,setBillOpen] = useState('');     // row key whose not-counted orders are expanded
   const tgtPeople = ((((monthTargets||{})[mo.monthKey]||{}).data)||{}).people || [];
   const somW    = somWeightsOf(league);
-  const somRows = isAdmin ? computeSOM(mstd.monthStd.teams.reduce((acc,t)=>acc.concat(t.players.map(p=>({...p,team:t}))),[]), tgtPeople, somW, moBill) : [];
+  const somNegOf = leagueRules2(mo.monthKey) ? leagueNegSummary(mstd, PTS).reduce((m,r)=>{ m[r.name]=Math.abs(r.pts); return m; },{}) : null;
+  const somRows = isAdmin ? computeSOM(mstd.monthStd.teams.reduce((acc,t)=>acc.concat(t.players.map(p=>({...p,team:t}))),[]), tgtPeople, somW, moBill, somNegOf) : [];
   const somMax  = SOM_CRITERIA.reduce((s2,c)=>s2+(somW[c.key]||0),0);
   const somPub  = ((league&&league.somPublished)||{})[mo.monthKey] || null;
   // Players see the name only once the admin has made it visible. Before this
@@ -7269,7 +7324,8 @@ function LeagueScreen({ctx}) {
     if(msn){ if(msn.target!=null) target = Number(msn.target)||0; if(msn.achieved!=null) achieved = Number(msn.achieved)||0; }
     const manNeg = p => (Number(p.man.followupMissed)||0)+(Number(p.auto.leadFollowMiss)||0)+(Number(p.man.timingPenalty)||0)+(Number(p.man.dressCode)||0);
     const ordNeg = p => DISCIPLINE_RULES.reduce((s2,x)=>s2+(Number(p.disc[x.key])||0),0);
-    const negOf = {}; if(leagueRules2(mo.monthKey)) leagueNegSummary(mstd, PTS).forEach(r=>{ negOf[r.name]=Math.abs(r.pts); });
+    const negOf = {}, updNegOf = {}, rules2 = leagueRules2(mo.monthKey);
+    if(rules2) leagueNegSummary(mstd, PTS).forEach(r=>{ negOf[r.name]=Math.abs(r.pts); updNegOf[r.name]=Math.abs(r.pts-r.uniformPts); });
     const negPts = p => negOf[p.name]!==undefined ? negOf[p.name] : Math.abs((Number(p.man.followupMissed)||0)*PTS.followupMissed + (Number(p.man.timingPenalty)||0)*PTS.timingPenalty + (Number(p.man.dressCode)||0)*PTS.dressCode) + Math.abs((Number(p.auto.leadFollowMiss)||0)*PTS.leadFollowup) + Math.abs(Number(p.disc.pts)||0);
     const ties = mstd.weekResults.filter(r=>r.done && !r.winner).length;
     return {
@@ -7280,7 +7336,11 @@ function LeagueScreen({ctx}) {
       mostOrders: top(p=>Number(p.auto.orderCount)||0, 1),
       topValue:   top(p=>Math.round(Number(p.auto.basic)||0), 1),
       leads:    top(p=>Number(p.auto.leadConv)||0, 1),
-      updates:  top(ordNeg, -1, p=>p.auto.orderCount>=10),
+      // Fewest negative points in every category except uniform (before LEAGUE_RULES2_FROM:
+      // fewest order deductions).
+      updates:  top(rules2 ? p=>updNegOf[p.name]||0 : ordNeg, -1, p=>p.auto.orderCount>=10),
+      updSub:   rules2 ? 'fewest negative points, uniform excluded' : 'fewest order deductions',
+      updTxt:   n=> rules2 ? (n?'−'+n:'0')+' pts' : n+' deduction'+(n===1?'':'s'),
       updOrders: p=>p.auto.orderCount,
       discipline: top(manNeg, -1),            // shown only when not everyone ties and the figure isn't 0
       negative: top(negPts, 1),
@@ -7305,7 +7365,7 @@ function LeagueScreen({ctx}) {
       ['Highest order value booked', S.topValue&&S.topValue.best>0?nm(S.topValue):'-', S.topValue&&S.topValue.best>0?_lakhPdf(S.topValue.best)+' total orders booked (excl. B2B & Free Stock)':'excl. B2B & Free Stock'],
       ['Most reviews collected', S.reviews&&S.reviews.best>0?nm(S.reviews):'-', S.reviews&&S.reviews.best>0?S.reviews.best+' reviews':''],
       ['Most leads converted', S.leads&&S.leads.best>0?nm(S.leads):'-', S.leads&&S.leads.best>0?S.leads.best+' conversions':''],
-      ['Most correct order updates', S.updates?nm(S.updates):'No one booked 10 orders', S.updates?S.updates.best+' order deduction(s) - min. 10 orders':'min. 10 orders'],
+      ['Most correct order updates', S.updates?nm(S.updates):'No one booked 10 orders', S.updates?S.updTxt(S.updates.best).replace('−','-')+' ('+S.updSub+') - min. 10 orders':'min. 10 orders'],
     ];
     if(S.discipline&&!S.discipline.all&&S.discipline.best>0) rows.push(['Most disciplined', nm(S.discipline), S.discipline.best+' uniform / timing / follow-up mark(s)']);
     rows.push(['Most negative marks', S.negative&&S.negative.best>0?nm(S.negative):'None', S.negative&&S.negative.best>0?'-'+S.negative.best+' pts':'']);
@@ -7328,7 +7388,7 @@ function LeagueScreen({ctx}) {
     L.push('💰 Highest order value booked (excl. B2B & Free Stock): *'+(S.topValue&&S.topValue.best>0?nm(S.topValue)+'* — '+_lakh(S.topValue.best):'—*'));
     L.push('⭐ Most reviews: *'+(S.reviews&&S.reviews.best>0?nm(S.reviews)+'* — '+S.reviews.best:'—*'));
     L.push('🔁 Most leads converted: *'+(S.leads&&S.leads.best>0?nm(S.leads)+'* — '+S.leads.best:'—*'));
-    L.push('✅ Most correct order updates (min. 10 orders): *'+(S.updates?nm(S.updates)+'* — '+S.updates.best+' deduction'+(S.updates.best===1?'':'s'):'No one booked 10 orders*'));
+    L.push('✅ Most correct order updates (min. 10 orders): *'+(S.updates?nm(S.updates)+'* — '+S.updTxt(S.updates.best)+' ('+S.updSub+')':'No one booked 10 orders*'));
     if(S.discipline&&!S.discipline.all&&S.discipline.best>0) L.push('👔 Most disciplined: *'+nm(S.discipline)+'* — '+S.discipline.best+' mark'+(S.discipline.best===1?'':'s'));
     L.push('⚠️ Most negative marks: *'+(S.negative&&S.negative.best>0?nm(S.negative)+'* — −'+S.negative.best+' pts':'None 🎉*'));
     L.push('🏅 Salesman of the Month: *'+(somShown||'TBD')+'*');
@@ -7570,7 +7630,7 @@ function LeagueScreen({ctx}) {
               <Row icon="💰" label="Highest order value booked" sub="total orders booked · excl. B2B & Free Stock" value={S.topValue&&S.topValue.best>0?<>{names(S.topValue)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{_fmtAmt(S.topValue.best)}</div></>:'—'}/>
               <Row icon="⭐" label="Most reviews collected" value={S.reviews&&S.reviews.best>0?<>{names(S.reviews)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{S.reviews.best} reviews</div></>:'—'}/>
               <Row icon="🔁" label="Most leads converted" value={S.leads&&S.leads.best>0?<>{names(S.leads)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{S.leads.best} conversions</div></>:'—'}/>
-              <Row icon="✅" label="Most correct order updates" sub="fewest order deductions · min. 10 orders" value={S.updates?<>{names(S.updates)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{S.updates.best} deduction{S.updates.best===1?'':'s'}</div></>:<span style={{fontSize:11,color:T.ink4}}>No one booked 10 orders</span>}/>
+              <Row icon="✅" label="Most correct order updates" sub={S.updSub+' · min. 10 orders'} value={S.updates?<>{names(S.updates)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{S.updTxt(S.updates.best)}</div></>:<span style={{fontSize:11,color:T.ink4}}>No one booked 10 orders</span>}/>
               {S.discipline&&!S.discipline.all&&S.discipline.best>0&&<Row icon="👔" label="Most disciplined" sub="fewest uniform / timing / follow-up marks" value={<>{names(S.discipline)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.ink4,fontWeight:700}}>{S.discipline.best} mark{S.discipline.best===1?'':'s'}</div></>}/>}
               <Row icon="⚠️" label="Most negative marks" value={S.negative&&S.negative.best>0?<>{names(S.negative)}<div style={{fontSize:9.5,fontFamily:T.mono,color:T.bad,fontWeight:700}}>−{S.negative.best} pts</div></>:'None 🎉'} color={S.negative&&S.negative.best>0?T.bad:T.ok}/>
               <Row icon="🏅" label="Salesman of the month" value={somShown||'TBD'} color="#b8860b"/>
@@ -7678,9 +7738,9 @@ function LeagueScreen({ctx}) {
 
         {/* Two team scorecards for the selected week */}
         <div style={{padding:'8px 16px',display:'flex',flexDirection:'column',gap:12}}>
-          <LeagueTeamCard team={a} isLeader={wstd.leader===a} decided={decided} pts={PTS}/>
+          <LeagueTeamCard team={a} isLeader={wstd.leader===a} decided={decided} pts={PTS} negOn={negOn}/>
           <div style={{textAlign:'center',fontSize:13,fontWeight:900,color:T.ink4,letterSpacing:2}}>— VS —</div>
-          <LeagueTeamCard team={b} isLeader={wstd.leader===b} decided={decided} pts={PTS}/>
+          <LeagueTeamCard team={b} isLeader={wstd.leader===b} decided={decided} pts={PTS} negOn={negOn}/>
         </div>
 
         {/* Bill sales — fetched from the Monthly Target section; refresh on demand */}
@@ -8041,7 +8101,7 @@ function LeagueScreen({ctx}) {
                           <td style={{padding:'6px',fontWeight:800,color:r.team.accent,whiteSpace:'nowrap'}}>{r.name}</td>
                           {SOM_CRITERIA.map(c=>{
                             const v=r.raw[c.key];
-                            const shown = c.key==='sales' ? _fmtAmt(v) : (c.key==='target' ? (v==null?'no target':(Math.round(v*10)/10)+'%') : v);
+                            const shown = c.key==='sales' ? _fmtAmt(v) : (c.key==='target' ? (v==null?'no target':(Math.round(v*10)/10)+'%') : c.key==='negatives'&&somNegOf ? (v?'−'+v+' pts':'0') : v);
                             return <td key={c.key} style={{padding:'6px',textAlign:'right',whiteSpace:'nowrap'}}><div style={{fontFamily:T.mono,fontWeight:800,color:T.ink}}>{r.pts[c.key]}</div><div style={{fontSize:9,color:T.ink4}}>{shown}</div></td>;
                           })}
                           <td style={{padding:'6px',textAlign:'right',fontFamily:T.mono,fontWeight:900,fontSize:13,color:T.ink}}>{r.total}</td>
@@ -8112,6 +8172,7 @@ function LeagueScreen({ctx}) {
                 ['MIS committed, not closed (auto)',_ptsTxt(-Math.abs(PTS.misOpen))+' per order committed in MIS (from its commit date) that is not delivered or not fully paid. Orders marked "Marriage booking" on the order form are never charged'],
                 ['Revising minus points','the admin can revise the weekly target points and order deductions of any week — locked weeks included — to correct a marking. Missed follow-up / timing / dress-code marks are corrected from "Update scores" by picking that date'],
                 ['Order deductions repeat weekly','checked on the last day of every week (7th, 14th, 21st, 28th & month end) from 1 Nov 2026 and charged to the order\'s salesperson — again every week until the order\'s status is updated'],
+                ['Most correct order updates','the player (min. 10 orders booked) with the fewest negative points in the month, every category counted except uniform / dress code (from December 2026)'],
                 ['Salesman of the Month','decided on points — see "How the Salesman of the Month is decided" below'],
                 ['Orange Cap','highest bill sales value in the month (every bill invoiced in the month, whatever the order status — the same figure as the Monthly Target screen) — running, final at month-end'],
                 ['Blue Cap','most orders CLOSED in that month — marked Installation Done, or 4S orders marked Delivered (B2B & Free Stock excluded) — whenever they were booked: an order booked in November and closed in December counts for December (from December 2026)'],
@@ -8133,11 +8194,11 @@ function LeagueScreen({ctx}) {
                     <div>• <b>Orders</b> — up to {W.orders} pts · orders booked (B2B excluded)</div>
                     <div>• <b>Sales value</b> — up to {W.sales} pts · net basic value booked (B2B &amp; 4S channel excluded)</div>
                     <div>• <b>Reviews</b> — up to {W.reviews} pts · reviews recorded in the league</div>
-                    <div>• <b>Negative markings</b> — up to {W.negatives} pts · missed follow-ups + timing + dress-code marks; <i>fewer is better</i></div>
+                    <div>• <b>Negative markings</b> — up to {W.negatives} pts · all negative points of the month in every category: missed follow-ups, timing, uniform, leads lost, lead follow-ups missed, overdue delivery, Pending WON, MIS not closed (from December 2026); <i>fewer is better</i></div>
                     <div>• <b>Target achieved</b> — up to {W.target} pts · bill sales — taxable value invoiced (OPS "SALE INVOICE - &lt;Month&gt;") for orders that are Complete (Installation Done) — ÷ your monthly target (OPS "Incentive_Quaterly_Targets"); counted up to 150%</div>
                   </div>
                   <div style={{marginTop:4}}><b>3. Scored against the best:</b> on each criterion the best player gets the full points and everyone else gets a share in proportion — <i>points = max × (your figure ÷ best figure)</i>. Example: best has 10 orders, you have 5 → you get half the Orders points.</div>
-                  <div style={{marginTop:4}}><b>4. Negative markings:</b> the player with the fewest marks gets the full points, the one with the most gets 0, others in between. If everyone has the same number, everyone gets the full points.</div>
+                  <div style={{marginTop:4}}><b>4. Negative markings:</b> the player with the fewest negative points gets the full points, the one with the most gets 0, others in between. If everyone has the same number, everyone gets the full points.</div>
                   <div style={{marginTop:4}}><b>5. No target set:</b> 0 points for Target achieved.</div>
                   <div style={{marginTop:4}}><b>6. Winner:</b> highest total. A tie goes to the higher target %, then the higher sales value.</div>
                   <div style={{marginTop:4}}><b>7. Announcement:</b> the admin reviews the points and publishes the winner; until then it shows TBD. League points (team battles) don't count here — only these five criteria.</div>
