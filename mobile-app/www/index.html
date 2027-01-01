@@ -5524,8 +5524,10 @@ function leagueSoIndex(orders){
   });
   return m;
 }
+// Bills of B2B and FREE STOCK orders are never counted in the league.
+function leagueBillLeftOut(o){ return !!o && (isB2B(o) || isFreeStock(o)); }
 function leagueBillOrderOk(o, godown){
-  if(!o || isCancelled(o)) return false;
+  if(!o || isCancelled(o) || leagueBillLeftOut(o)) return false;
   if(isOrderCompleted(o) || /^(partial|delivered)/i.test(String(o.deliveryStatus||'').trim())) return true;   // delivered / part-delivered: its invoices count at once
   return !!godown && /^delivery at godown/i.test(String(o.deliveryStatus||'').trim());
 }
@@ -5756,11 +5758,13 @@ function _leagueStdFinish(built, frozen){
 // screen figure. Order status, late-closed bills carried from an earlier month and
 // frozen weeks only affect points, never the cap. A tie goes to the higher % of
 // target. Null until the month's Monthly Target data is loaded.
-function leagueOrangeCap(teams, people){
+// From LEAGUE_RULES2_FROM on (`soIdx` given) bills of B2B / FREE STOCK orders are left out.
+function leagueOrangeCap(teams, people, soIdx){
   const rows = [];
   (teams||[]).forEach(t=>t.players.forEach(p=>{
     const tr = targetRowFor(people, p); if(!tr) return;
-    const bill = Math.round(Number(tr.invoiced)||0); if(!(bill>0)) return;
+    const out = soIdx && Array.isArray(tr.lines) ? tr.lines.reduce((s,l)=>s+(leagueBillLeftOut(soIdx.get(String(l&&l[0]!=null?l[0]:'').trim().toUpperCase())) ? Number(l[2])||0 : 0),0) : 0;
+    const bill = Math.round((Number(tr.invoiced)||0)-out); if(!(bill>0)) return;
     const billTarget = Number(tr.target)>0 ? Number(tr.target) : 0;
     rows.push({ ...p, team:t, auto:{ ...p.auto, bill, billTarget, billPct: billTarget>0 ? Math.round(bill/billTarget*1000)/10 : null } });
   }));
@@ -6589,7 +6593,7 @@ function computeMonth(orders, league, mo, leadMap, bill){
   const capStd = _leagueMonthAgg(capLive, weekResults, msnap, leagueRules2(mo.monthKey));
   const frozenWeeks = weekResults.filter(r=>r.std.frozen).length;
   return { teams, weekResults, wins, decidedWeeks, monthOver, champion,
-    orangeCap: leagueOrangeCap(capStd.teams, bill&&bill.people), blueCap: capStd.blueCap, monthStd: capStd, monthSnap: msnap, frozenWeeks };
+    orangeCap: leagueOrangeCap(capStd.teams, bill&&bill.people, leagueRules2(mo.monthKey) ? bill&&bill.soIdx : null), blueCap: capStd.blueCap, monthStd: capStd, monthSnap: msnap, frozenWeeks };
 }
 
 // ── SALESMAN OF THE MONTH — points-based calculation (admin only) ──────────────
@@ -6680,7 +6684,8 @@ function leagueBillBreakdown(d, nWeeks, soIdx, godown, teams){
         const o = so ? (soIdx && soIdx.get(so.toUpperCase())) : null;
         const k = so.toUpperCase() || '(no SO)';
         const e = pend.get(k) || { so, order:o, amt:0, bills:0,
-          reason: !o ? 'SO No not found on any order in the app — check the order\'s WON'
+          leftOut: leagueBillLeftOut(o),
+          reason: leagueBillLeftOut(o) ? (isB2B(o)?'B2B':'Free Stock')+' order — not counted in the league' : !o ? 'SO No not found on any order in the app — check the order\'s WON'
             : isCancelled(o) ? 'Order is cancelled' : 'Status "'+(String(o.deliveryStatus||'').trim()||'Pending')+'" — mark it Delivered, Partial Delivery or Installation Done once supplied' };
         e.amt += amt; e.bills++; pend.set(k, e);
       });
@@ -6700,7 +6705,7 @@ function leagueBillBreakdown(d, nWeeks, soIdx, godown, teams){
     const pending = Array.from(pend.values()).map(e=>({ ...e, amt:Math.round(e.amt) })).sort((a,b)=>b.amt-a.amt);
     const lp = byRow.get(r) || null;
     return { key:String(r.key||r.name||''), name:String(r.name||r.key||'—'), total, weeks, undated:und,
-      counted: counted==null ? null : Math.round(counted), pending, pendingAmt: pending.reduce((s2,e)=>s2+e.amt,0),
+      counted: counted==null ? null : Math.round(counted), pending, pendingAmt: pending.reduce((s2,e)=>s2+(e.leftOut?0:e.amt),0), leftOutAmt: pending.reduce((s2,e)=>s2+(e.leftOut?e.amt:0),0),
       player: lp ? lp.pl : null, team: lp ? lp.team : null };
   });
   // League players first (in roster order), then everyone else by bill sales.
@@ -6712,7 +6717,7 @@ function leagueBillBreakdown(d, nWeeks, soIdx, godown, teams){
   const weekTot = Array(nWeeks).fill(0).map((_,i)=>rows.reduce((s2,r)=>s2+r.weeks[i],0));
   return { rows, weekTot, undated: rows.reduce((s2,r)=>s2+r.undated,0), total: monthBillTotal(d),
     counted: rows.reduce((s2,r)=>s2+(r.player && r.counted!=null ? r.counted : 0),0),
-    pendingAmt: rows.reduce((s2,r)=>s2+(r.player ? r.pendingAmt : 0),0), lined: rows.some(r=>r.counted!=null) };
+    pendingAmt: rows.reduce((s2,r)=>s2+(r.player ? r.pendingAmt : 0),0), leftOutAmt: rows.reduce((s2,r)=>s2+(r.player ? r.leftOutAmt : 0),0), lined: rows.some(r=>r.counted!=null) };
 }
 function _fetchedAtTxt(at){ return at ? new Date(at).toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'}) : ''; }
 // Open WhatsApp with a prepared message (the user picks the chat / group).
@@ -7826,8 +7831,8 @@ function LeagueScreen({ctx}) {
                           <tr><td colSpan={nW+2+(hasUnd?1:0)} style={{padding:'0 4px 6px'}}>
                             <div style={{fontSize:9.5,color:T.ink4,lineHeight:1.45}}>
                               For points: <b style={{color:T.ok,fontFamily:T.mono}}>{_fmtAmt(r.counted)}</b>
-                              {r.pendingAmt>0
-                                ? <> · Not counted yet: <span onClick={()=>setBillOpen(k=>k===r.key?'':r.key)} style={{color:T.bad,fontWeight:800,cursor:'pointer',textDecoration:'underline'}}>{_fmtAmt(r.pendingAmt)} · {r.pending.length} order{r.pending.length===1?'':'s'} {billOpen===r.key?'▲':'▼'}</span></>
+                              {r.pending.length>0
+                                ? <> · Not counted: <span onClick={()=>setBillOpen(k=>k===r.key?'':r.key)} style={{color:T.bad,fontWeight:800,cursor:'pointer',textDecoration:'underline'}}>{_fmtAmt(r.pendingAmt+r.leftOutAmt)} · {r.pending.length} order{r.pending.length===1?'':'s'}{r.leftOutAmt?' (B2B / Free Stock '+_fmtAmt(r.leftOutAmt)+')':''} {billOpen===r.key?'▲':'▼'}</span></>
                                 : <span style={{color:T.ok}}> · all bills counted ✓</span>}
                             </div>
                             {billOpen===r.key&&r.pending.length>0&&(
@@ -7856,7 +7861,7 @@ function LeagueScreen({ctx}) {
                   </tbody>
                 </table>
               </div>
-              {BW.lined&&<div style={{fontSize:10,color:T.ink3,marginTop:6,lineHeight:1.45}}>League players: <b style={{color:T.ok}}>{_fmtAmt(BW.counted)}</b> counts for points{BW.pendingAmt>0?<> · <b style={{color:T.bad}}>{_fmtAmt(BW.pendingAmt)}</b> waits for orders to be marked <b>Delivered</b>, <b>Partial Delivery</b> or <b>Installation Done</b> — tap a player's red figure to see which orders.</>:' · every bill counted ✓'}</div>}
+              {BW.lined&&<div style={{fontSize:10,color:T.ink3,marginTop:6,lineHeight:1.45}}>League players: <b style={{color:T.ok}}>{_fmtAmt(BW.counted)}</b> counts for points{BW.pendingAmt>0?<> · <b style={{color:T.bad}}>{_fmtAmt(BW.pendingAmt)}</b> waits for orders to be marked <b>Delivered</b>, <b>Partial Delivery</b> or <b>Installation Done</b> — tap a player's red figure to see which orders.</>:BW.leftOutAmt?'':' · every bill counted ✓'}{BW.leftOutAmt?<> · {_fmtAmt(BW.leftOutAmt)} of B2B / Free Stock orders is never counted.</>:null}</div>}
             </div>
           </div>); })()}
 
@@ -8162,7 +8167,7 @@ function LeagueScreen({ctx}) {
                 ['Late-closed orders','a month counts only the bills invoiced in that month — a November bill never counts in December, even if its order is closed in December (from December 2026). Within the month, a bill counts in the week its order is closed (or its invoice week, if later); if that week is already closed, it counts in the live week. The order itself still counts for the Blue Cap in the month it is closed'],
                 ['Each sales conversion',_ptsTxt(PTS.salesConv)+' (auto from orders, excl. B2B)'],
                 ['Each review',_ptsTxt(PTS.review)],
-                ['Bill sales %','team score = % of the weekly target (week 5: the entire monthly target) achieved on BILL SALES (taxable value invoiced, from the Monthly Target section) — not on the order-booking amount. A bill counts once its order is Complete (Installation Done) or Delivered / Partial Delivery — such an order does not have to be marked Installation Done first. An invoice with no SO No on it also counts; but if the invoice has an SO No and the order in the app is missing it, the bill does not count until the order\'s SO No is filled in. Orders at "Delivery at Godown" are not counted unless the admin switches them on (100% → 100 pts)'],
+                ['Bill sales %','team score = % of the weekly target (week 5: the entire monthly target) achieved on BILL SALES (taxable value invoiced, from the Monthly Target section) — not on the order-booking amount. A bill counts once its order is Complete (Installation Done) or Delivered / Partial Delivery — such an order does not have to be marked Installation Done first. Bills of B2B and Free Stock orders are never counted. An invoice with no SO No on it also counts; but if the invoice has an SO No and the order in the app is missing it, the bill does not count until the order\'s SO No is filled in. Orders at "Delivery at Godown" are not counted unless the admin switches them on (100% → 100 pts)'],
                 ['Negative points',_ptsTxt(PTS.followupMissed)+' missed follow-ups, '+_ptsTxt(PTS.timingPenalty)+' timings, '+_ptsTxt(PTS.dressCode)+' dress code / presentation'],
                 ['Happy calling',_ptsTxt(PTS.happyCalling)+' per order with a Happy Code (auto)'],
                 ['Lead converted',_ptsTxt(PTS.leadBooked)+' when a lead you added books an order on a LATER day (auto, matched by phone), plus '+_ptsTxt(PTS.leadCompleted)+' more once that order is marked Complete (Installation Done) — credited in the week it is completed. Lead added and sold on the same day → no points'],
@@ -8178,7 +8183,7 @@ function LeagueScreen({ctx}) {
                 ['Order deductions repeat weekly','checked on the last day of every week (7th, 14th, 21st, 28th & month end) from 1 Nov 2026 and charged to the order\'s salesperson — again every week until the order\'s status is updated'],
                 ['Most correct order updates','the player (min. 10 orders booked) with the fewest negative points in the month, every category counted except uniform / dress code (from December 2026)'],
                 ['Salesman of the Month','decided on points — see "How the Salesman of the Month is decided" below'],
-                ['Orange Cap','highest bill sales value in the month (every bill invoiced in the month, whatever the order status — the same figure as the Monthly Target screen) — running, final at month-end'],
+                ['Orange Cap','highest bill sales value in the month (every bill invoiced in the month, whatever the order status, except bills of B2B and Free Stock orders — from December 2026) — running, final at month-end'],
                 ['Blue Cap','most orders CLOSED in that month — marked Installation Done, or 4S orders marked Delivered (B2B & Free Stock excluded) — whenever they were booked: an order booked in November and closed in December counts for December (from December 2026)'],
               ].map((r,i,arr)=>(
                 <div key={i} style={{display:'flex',gap:8,padding:'6px 0',borderBottom:i<arr.length-1?`1px solid ${T.line}`:'none'}}>
