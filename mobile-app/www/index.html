@@ -5509,7 +5509,8 @@ function weeklyTargetResult(d, pl, w, dim, P, bill){
 // (Installation Done), Delivered or part-delivered (Partial Delivery — what was invoiced has been
 // supplied, so it doesn't wait for the rest). "Delivery at Godown" is left out unless the admin turns on
 // the godown switch (league.billGodown). Invoices whose SO No matches no order in
-// the app are not counted (their delivery status can't be verified).
+// the app are not counted (the order's own SO No / WON is missing or wrong). An invoice
+// that carries no SO No at all DOES count — that is not the salesperson's fault.
 function leagueSoIndex(orders){
   const m = new Map();
   (orders||[]).forEach(o=>{
@@ -5530,7 +5531,9 @@ function leagueBillOrderOk(o, godown){
 }
 function leagueBillEligible(bill, so){
   if(!bill || !bill.soIdx) return true;
-  return leagueBillOrderOk(bill.soIdx.get(String(so==null?'':so).trim().toUpperCase()), bill.godown);
+  so = String(so==null?'':so).trim().toUpperCase();
+  if(!so) return true;                       // SO No missing on the invoice itself — not the salesperson's fault, so it counts
+  return leagueBillOrderOk(bill.soIdx.get(so), bill.godown);
 }
 // Bill sales of one OPS target row between two days of the month (inclusive).
 // Invoices with no date only count for the whole-month window. With an older
@@ -6677,7 +6680,7 @@ function leagueBillBreakdown(d, nWeeks, soIdx, godown, teams){
         const o = so ? (soIdx && soIdx.get(so.toUpperCase())) : null;
         const k = so.toUpperCase() || '(no SO)';
         const e = pend.get(k) || { so, order:o, amt:0, bills:0,
-          reason: !so ? 'Invoice has no Sales Order No' : !o ? 'SO No not found on any order in the app — check the order\'s WON'
+          reason: !o ? 'SO No not found on any order in the app — check the order\'s WON'
             : isCancelled(o) ? 'Order is cancelled' : 'Status "'+(String(o.deliveryStatus||'').trim()||'Pending')+'" — mark it Delivered, Partial Delivery or Installation Done once supplied' };
         e.amt += amt; e.bills++; pend.set(k, e);
       });
@@ -7090,7 +7093,7 @@ function LeagueScreen({ctx}) {
         return;
       }
       const d=((monthTargets||{})[mk]||{}).data;
-      if(!d || d.targetError || d.invoiceError) return;             // never settle on missing sheet data
+      if(!d || d.targetError || d.invoiceError || d.invoiceHasSO===false) return;             // never settle on missing sheet data
       const teamsM=leagueTeamsFor(league, mk);
       pending[mk].weeks.forEach(w=>{
         if(settleTried.current[w.startISO]) return;
@@ -7163,7 +7166,7 @@ function LeagueScreen({ctx}) {
         break;                                   // weeks are frozen in order — wait for the data
       }
       const d=((monthTargets||{})[m.monthKey]||{}).data;
-      if(!d || d.targetError || d.invoiceError) break;
+      if(!d || d.targetError || d.invoiceError || d.invoiceHasSO===false) break;
       const teamsM=leagueTeamsFor(league, m.monthKey);
       const billM=mkBill(d, m, teamsM);
       if(!billM.ledger || !billM.ledger.ok) break;
@@ -7772,7 +7775,7 @@ function LeagueScreen({ctx}) {
               </div>
             )}
             {billSummary&&!billSummary.lined&&billSummary.invoiced>0&&<div style={{fontSize:10,color:T.bad,marginTop:6,lineHeight:1.45}}>⚠️ The server hasn't sent invoice-level data yet, so all invoices are counted. Redeploy the Apps Script (Code.gs) to apply the delivery-status rule.</div>}
-            {billSummary&&billSummary.noSO&&<div style={{fontSize:10,color:T.bad,marginTop:6,lineHeight:1.45}}>⚠️ The SALE INVOICE tab has no Sales Order No column, so no invoice can be matched to an order.</div>}
+            {billSummary&&billSummary.noSO&&<div style={{fontSize:10,color:T.bad,marginTop:6,lineHeight:1.45}}>⚠️ The SALE INVOICE tab has no Sales Order No column, so order status can't be checked. No week is settled or locked until the column is back.</div>}
             {moTgt.error&&!moTgt.data&&<div style={{fontSize:10,color:T.bad,marginTop:6}}>{moTgt.error}</div>}
             {(isAdmin||billGodown)&&(
               <div style={{display:'flex',alignItems:'center',gap:10,marginTop:8,paddingTop:8,borderTop:`1px solid ${T.line}`}}>
@@ -8159,7 +8162,7 @@ function LeagueScreen({ctx}) {
                 ['Late-closed orders','a month counts only the bills invoiced in that month — a November bill never counts in December, even if its order is closed in December (from December 2026). Within the month, a bill counts in the week its order is closed (or its invoice week, if later); if that week is already closed, it counts in the live week. The order itself still counts for the Blue Cap in the month it is closed'],
                 ['Each sales conversion',_ptsTxt(PTS.salesConv)+' (auto from orders, excl. B2B)'],
                 ['Each review',_ptsTxt(PTS.review)],
-                ['Bill sales %','team score = % of the weekly target (week 5: the entire monthly target) achieved on BILL SALES (taxable value invoiced, from the Monthly Target section) — not on the order-booking amount. A bill counts once its order is Complete (Installation Done) or Delivered / Partial Delivery — such an order does not have to be marked Installation Done first; orders at "Delivery at Godown" are not counted unless the admin switches them on (100% → 100 pts)'],
+                ['Bill sales %','team score = % of the weekly target (week 5: the entire monthly target) achieved on BILL SALES (taxable value invoiced, from the Monthly Target section) — not on the order-booking amount. A bill counts once its order is Complete (Installation Done) or Delivered / Partial Delivery — such an order does not have to be marked Installation Done first. An invoice with no SO No on it also counts; but if the invoice has an SO No and the order in the app is missing it, the bill does not count until the order\'s SO No is filled in. Orders at "Delivery at Godown" are not counted unless the admin switches them on (100% → 100 pts)'],
                 ['Negative points',_ptsTxt(PTS.followupMissed)+' missed follow-ups, '+_ptsTxt(PTS.timingPenalty)+' timings, '+_ptsTxt(PTS.dressCode)+' dress code / presentation'],
                 ['Happy calling',_ptsTxt(PTS.happyCalling)+' per order with a Happy Code (auto)'],
                 ['Lead converted',_ptsTxt(PTS.leadBooked)+' when a lead you added books an order on a LATER day (auto, matched by phone), plus '+_ptsTxt(PTS.leadCompleted)+' more once that order is marked Complete (Installation Done) — credited in the week it is completed. Lead added and sold on the same day → no points'],
