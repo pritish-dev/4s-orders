@@ -7020,7 +7020,7 @@ function MonthlyTargetScreen({ctx}) {
 
 // Photos of the salespeople: square JPGs in team/, by FIRST NAME in capitals. To add
 // one, put the file in team/ and add a line here. No photo → the initials are shown.
-const TEAM_PHOTOS = { JITENDRA:'jitendra.jpg', ADITYA:'aditya.jpg' };
+const TEAM_PHOTOS = { JITENDRA:'jitendra.jpg', ADITYA:'aditya.jpg', ARCHITA:'archita.jpg', BISWAJIT:'biswajit.jpg', SWATI:'swati.jpg' };
 function teamPhotoUrl(name){
   const f = TEAM_PHOTOS[String(name||'').trim().toUpperCase().split(/\s+/)[0]];
   return f ? CATALOG_BASE.replace(/catalog\/$/,'team/')+f : '';
