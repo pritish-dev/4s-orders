@@ -11216,12 +11216,14 @@ const BANK_Q3 = {
   emiHigh: [['HDFC Credit Card',''],['HDFC Debit Card','Franchisee / dealer only — not at COCO'],['IDFC FIRST Credit Card','Interest deferred'],['SBI Credit Card','6, 9 & 12 month tenure only']],
   swipe:   ['HDFC Credit & Debit Card (DC not at COCO)','IDFC FIRST Credit Card','Axis Bank Credit Card','SBI Credit Card'],
 };
-// No-Cost / Low-Cost EMI, valid till 31 Oct 2026.
+// No-Cost / Low-Cost EMI on paper & card finance — circular of 1 Jan 2027, valid
+// till 31 Jan 2027 (inclusive, IST). It supersedes every earlier EMI circular.
+// After `till` the Offer Zone and the order-form panel stop offering it by themselves.
 const EMI_FY27 = {
-  till: '2026-10-31',
-  card: [{m:3,min:15000,type:'No Cost'},{m:6,min:30000,type:'No Cost'},{m:9,min:50000,type:'Low Cost'},{m:12,min:75000,type:'Low Cost'}],
+  from: '2027-01-01', till: '2027-01-31',
+  card: [{m:3,min:25000,type:'No Cost'},{m:6,min:50000,type:'No Cost'},{m:9,min:75000,type:'Low Cost'},{m:12,min:90000,type:'Low Cost'}],
   // [bank, 3m, 6m, 9m, 12m, customer processing fee]
-  banks: [['HDFC (CC & DC)','2.65%','4.50%','6.40%','8.20%','₹299 + GST'],
+  banks: [['HDFC (CC & DC)','2.77%','4.77%','6.73%','8.63%','₹299 / 349 / 399 / 499 + GST (3 / 6 / 9 / 12m) · DC not at COCO'],
           ['ICICI CC','2.68%','4.72%','6.78%','8.87%','₹199 + GST · Amazon co-brand not eligible'],
           ['Axis CC','2.85%','5.02%','7.22%','9.45%','<₹50k ₹299 + GST · >₹50k ₹599 + GST'],
           ['Kotak CC','2.68%','4.72%','6.78%','8.88%','₹249 + GST'],
@@ -11235,12 +11237,16 @@ const EMI_FY27 = {
           ['OneCard CC','2.68%','4.72%','6.78%','8.88%','1% of amount'],
           ['J&K Bank CC','2.17%','3.97%','5.92%','7.74%','Nil']],
   // Bajaj Finserv paper finance (tenure / advance EMI). Processing fee ₹399.
-  bajaj: [{t:'6/0',min:30000,cust:'0%'},{t:'8/2',min:30000,cust:'0%'},{t:'12/4',min:30000,cust:'0%'},
-          {t:'13/4',min:50000,cust:'0.50%'},{t:'15/5',min:75000,cust:'1.05%'},{t:'18/6',min:90000,cust:'2%'}],
+  bajaj: [{t:'8/2',min:25000,cust:'0%'},{t:'12/4',min:30000,cust:'0%'},{t:'6/0',min:50000,cust:'0%'},
+          {t:'13/4',min:75000,cust:'0.50%'},{t:'15/5',min:75000,cust:'1.05%'},{t:'18/6',min:90000,cust:'2%'}],
   // [tenure, total interest, GI share, franchisee/dealer share, customer] — scheme period.
-  bajajCp: [['6/0','6.25%','3.50%','2.75%','0%'],['8/2','5.50%','3.50%','2%','0%'],['12/4','5.85%','3.50%','2.35%','0%'],
+  bajajCp: [['8/2','5.50%','3.50%','2%','0%'],['12/4','5.85%','3.50%','2.35%','0%'],['6/0','6.25%','3.50%','2.75%','0%'],
             ['13/4','6.75%','3.50%','2.75%','0.50%'],['15/5','7.30%','3.50%','2.75%','1.05%'],['18/6','8.25%','3.50%','2.75%','2%']],
+  // Same columns — outside a scheme period.
+  bajajCpOff: [['8/2','5.50%','2.25%','3.25%','0%'],['12/4','5.85%','2.25%','3.60%','0%'],['6/0','6.25%','2.25%','4.00%','0%'],
+               ['13/4','6.75%','2.25%','4.00%','0.50%'],['15/5','7.30%','2.25%','4.00%','1.05%'],['18/6','8.25%','2.25%','4.00%','2%']],
 };
+function emiLive(today) { const d = today || istTodayISO(); return d >= EMI_FY27.from && d <= EMI_FY27.till; }
 // Channel-partner (dealer / franchisee) scheme — manager & admin only.
 const CP_Q326 = {
   lineDisc: [['HS incl. Kreation X3','5%'],['HF','7%']],
@@ -11350,7 +11356,7 @@ function schemeAdvice(o) {
     assuredAmt: Math.round(assured / 100),
     scratch: !!(hf || hs || hsDist || kx3) && S.scratch.length > 0,
     S, xmas: S === SCHEME_XMAS26,
-    txn, bank: bankOffersFor(txn, today), emi: emiOptionsFor(txn, today),
+    txn, bank: bankOffersFor(txn, today), emi: isB2B(o) ? { card: [], bajaj: [], expired: !emiLive(today) } : emiOptionsFor(txn, today),
     wed,
   };
 }
@@ -11366,7 +11372,7 @@ function bankOffersFor(v, today) {
   return out;
 }
 function emiOptionsFor(v, today) {
-  if (today > EMI_FY27.till) return { card: [], bajaj: [], expired: true };
+  if (!emiLive(today)) return { card: [], bajaj: [], expired: true };
   return { card: EMI_FY27.card.filter(t => v >= t.min), bajaj: EMI_FY27.bajaj.filter(t => v >= t.min), expired: false };
 }
 
@@ -11512,18 +11518,17 @@ function SchemeAdvisorPanel({ order }) {
           {a.other.length > 0 && <SchemeBox tone="warn" title="Not classified">{a.other.join(', ')} — no category on the line, so not counted in any slab.</SchemeBox>}
 
           <SchemeBox title={`Bank offers · transaction ${_inr(a.txn)}`}>
-            {a.txn < 15000 ? 'Minimum ₹15,000 for bank instant discounts and card EMI.' :
+            {a.txn < 15000 ? 'Minimum ₹15,000 for bank instant discounts.' :
              a.bank.length === 0 ? 'No bank instant-discount offer live for this value today.' :
              a.bank.map((b, i) => <div key={i}>• <b>{b.bank}</b> ({b.mode}): {b.offer} → <b>{_inr(b.amt)}</b>{b.note ? <span style={{ color: T.ink4 }}> · {b.note}</span> : ''}</div>)}
             <div style={{ fontSize: 10.5, color: T.ink4, marginTop: 4 }}>Automated on Pinelabs POS · 1 per card per month · not on standalone sweetener / EOL / ageing stock · not on co-branded cards.</div>
           </SchemeBox>
           <SchemeBox title="EMI options">
-            {a.xmas ? (<>
-              <div><b>{S.code}:</b> EMI &amp; No-Cost EMI from {_inr(S.emiMin)} on HS / HF · applicable on mattress — {a.txn >= S.emiMin ? <b>eligible ✓</b> : <>needs {_inr(S.emiMin)}+ (now {_inr(a.txn)})</>}</div>
-              <div style={{ fontSize: 10.5, color: T.ink4 }}>Tenure / bank terms as per the current finance circular.</div>
-            </>) : a.emi.expired ? `The EMI circular expired on ${_fmtD(EMI_FY27.till)}.` : (<>
-              <div><b>Card EMI:</b> {a.emi.card.length ? a.emi.card.map(t => `${t.m}m ${t.type}`).join(' · ') : 'needs ₹15,000+'}</div>
-              <div><b>Bajaj paper finance:</b> {a.emi.bajaj.length ? a.emi.bajaj.map(t => `${t.t}${t.cust !== '0%' ? ' (cust. ' + t.cust + ')' : ' no cost'}`).join(' · ') : 'needs ₹30,000+'} <span style={{ color: T.ink4 }}>· ₹399 processing</span></div>
+            {a.emi.expired ? `The EMI circular expired on ${_fmtD(EMI_FY27.till)}.` : a.b2b ? 'No / Low-Cost EMI is not valid on institutional orders.' : (<>
+              <div><b>Card EMI:</b> {a.emi.card.length ? a.emi.card.map(t => `${t.m}m ${t.type}`).join(' · ') : `needs ${_inr(EMI_FY27.card[0].min)}+ (now ${_inr(a.txn)})`}</div>
+              <div><b>Bajaj paper finance:</b> {a.emi.bajaj.length ? a.emi.bajaj.map(t => `${t.t}${t.cust !== '0%' ? ' (cust. ' + t.cust + ')' : ' no cost'}`).join(' · ') : `needs a ${_inr(EMI_FY27.bajaj[0].min)}+ loan`} <span style={{ color: T.ink4 }}>· ₹399 processing</span></div>
+              {a.xmas && a.inPeriod && <div style={{ fontSize: 10.5, color: T.warn }}>{S.code} HF / HS orders: the scheme itself allows EMI only from {_inr(S.emiMin)}.</div>}
+              <div style={{ fontSize: 10.5, color: T.ink4 }}>Valid till {_fmtD(EMI_FY27.till)} · bank rates &amp; fees: Offer Zone → EMI &amp; Finance.</div>
             </>)}
           </SchemeBox>
         </div>
@@ -11536,14 +11541,14 @@ function SchemeAdvisorPanel({ order }) {
 // matching slab and EMI tenures. Channel-partner terms are manager/admin only.
 function SchemeLibrary({ user }) {
   const isManager = hasManagerAccess(user);
-  const [tab, setTab] = React.useState(() => wedLive() ? 'wedding' : 'hfhs');
+  const [tab, setTab] = React.useState(() => { const d = istTodayISO(); return wedLive(d) ? 'wedding' : (d > consumerScheme(d).to && emiLive(d)) ? 'emi' : 'hfhs'; });
   const [val, setVal] = React.useState('');
   const v = Number(String(val).replace(/[^\d.]/g, '')) || 0;
   const today = istTodayISO();
   const S = consumerScheme(today), xmas = S === SCHEME_XMAS26, CP = cpScheme(today);
   const sc = S.scratch.length ? ' + scratch card' : '';
   const wed = wedLive(today), wedHi = v ? SCHEME_WED26.slabs.findIndex(s => v >= s.min && v <= s.max) : -1;
-  const tabs = [today <= SCHEME_WED26.to && ['wedding', '💍 Wedding'], ['hfhs', xmas ? '🎄 HF / HS' : 'HF / HS'], ['mattress', xmas ? '🎄 Mattress' : 'Mattress'], !xmas && ['scratch', 'Scratch card'], !xmas && ['bank', 'Bank offers'], ['emi', 'EMI'], isManager && ['cp', 'Channel partner']].filter(Boolean);
+  const tabs = [today <= SCHEME_WED26.to && ['wedding', '💍 Wedding'], ['hfhs', xmas ? '🎄 HF / HS' : 'HF / HS'], ['mattress', xmas ? '🎄 Mattress' : 'Mattress'], !xmas && ['scratch', 'Scratch card'], !xmas && ['bank', 'Bank offers'], ['emi', '💳 EMI & Finance'], isManager && ['cp', 'Channel partner']].filter(Boolean);
   const live = today >= S.from && today <= S.to;
   const ended = d => today > d ? <Pill tone="bad" size="sm">ENDED</Pill> : <Pill tone="ok" size="sm">TILL {_fmtD(d).toUpperCase()}</Pill>;
   const H = hfScheme(today), ddo = H === SCHEME_DDO26;
@@ -11560,6 +11565,7 @@ function SchemeLibrary({ user }) {
         {ddo && <div style={{ fontSize: 12, fontWeight: 800, color: '#a16207', marginTop: 3 }}>🪔 + {SCHEME_DDO26.code} {SCHEME_DDO26.name} · {_fmtD(SCHEME_DDO26.from)} – {_fmtD(SCHEME_DDO26.to)} · gold &amp; silver coins</div>}
         {wed && <div style={{ fontSize: 12, fontWeight: 800, color: '#be185d', marginTop: 3 }}>💍 + {SCHEME_WED26.code} {SCHEME_WED26.name} · {_fmtD(SCHEME_WED26.from)} – {_fmtD(SCHEME_WED26.to)} · add-on · assured gifts</div>}
         <div style={{ fontSize: 11, color: T.ink3 }}>{_fmtD(S.from)} – {_fmtD(S.to)}{xmas ? ` (CP booking till ${_fmtD(S.cpTo)})` : ''} · COCO / Franchisee / Dealer · do not share with customers</div>
+        {emiLive(today) && <div role="button" onClick={() => setTab('emi')} style={{ fontSize: 12, fontWeight: 800, color: T.ok, marginTop: 3, cursor: 'pointer' }}>💳 No-Cost &amp; Low-Cost EMI · card + Bajaj finance · live till {_fmtD(EMI_FY27.till)}</div>}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 9, padding: '7px 10px', background: '#fff', border: `1px solid ${T.line}`, borderRadius: 8 }}>
           <span style={{ fontSize: 12, color: T.ink3, fontWeight: 700 }}>₹</span>
           <input value={val} onChange={e => setVal(e.target.value)} inputMode="numeric" placeholder="Bill value (CPL + GST) to check slab / EMI"
@@ -11731,25 +11737,40 @@ function SchemeLibrary({ user }) {
             • HDFC debit eligibility: SMS MYHDFC to 5676712, missed call 9643222222, or WhatsApp MYOFFER to 7070022222.
           </SchemeBox>
         </>)}
-        {tab === 'emi' && xmas && (<>
-          <SchemeBox tone="purple" title={`${S.code} · EMI & No-Cost EMI`}>
-            • HS / HF: EMI &amp; NCEMI applicable from <b>{_inr(S.emiMin)}</b> onwards under this scheme{v ? (v >= S.emiMin ? <> — <b>{_inr(v)} is eligible ✓</b></> : <> — {_inr(v)} is below the minimum</>) : ''}.<br />
-            • Mattress: EMI &amp; NCEMI applicable with the mattress scheme.<br />
-            • Tenure, bank and processing-fee terms: as per the current finance circular.
-          </SchemeBox>
-        </>)}
-        {tab === 'emi' && !xmas && (<>
+        {tab === 'emi' && !emiLive(today) && (
+          <SchemeBox tone="bad" title="EMI & finance offer ended">The No-Cost / Low-Cost EMI circular was valid till <b>{_fmtD(EMI_FY27.till)}</b>. Do not quote EMI terms until the next circular is added.</SchemeBox>
+        )}
+        {tab === 'emi' && emiLive(today) && (<>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 5 }}><div style={{ fontSize: 12, fontWeight: 800, color: T.ink }}>Card EMI (Pinelabs) — minimum value</div>{ended(EMI_FY27.till)}</div>
           <SchemeTable head={['Tenure', 'Minimum', 'Type']} rows={EMI_FY27.card.map(t => [t.m + ' months', _inr(t.min), t.type + (v && v >= t.min ? ' ✓' : '')])} />
           <div style={{ fontSize: 12, fontWeight: 800, color: T.ink, marginBottom: 5 }}>Bank interest (excl. GST) &amp; customer processing fee</div>
           <SchemeTable head={['Bank', '3m', '6m', '9m', '12m', 'Processing fee']} rows={EMI_FY27.banks} />
           <div style={{ fontSize: 12, fontWeight: 800, color: T.ink, marginBottom: 5 }}>Bajaj Finserv paper finance (₹399 processing)</div>
           <SchemeTable head={['Tenure / adv. EMI', 'Minimum loan', 'Customer interest']} rows={EMI_FY27.bajaj.map(t => [t.t, _inr(t.min), (t.cust === '0%' ? 'No cost' : t.cust) + (v && v >= t.min ? ' ✓' : '')])} />
+          {xmas && live && <SchemeBox tone="warn" title={`${S.code} orders`}>The {S.code} scheme itself allows EMI &amp; NCEMI on HF / HS only from <b>{_inr(S.emiMin)}</b> (till {_fmtD(S.to)}).</SchemeBox>}
+          <SchemeBox title="HDFC Cardless EMI (franchisee / dealer only)">
+            For HDFC debit-card EMI customers without the card in hand; all brand schemes apply.<br />
+            <b>1.</b> Customer checks debit-card EMI eligibility.<br />
+            <b>2.</b> POS: Cardless menu → select issuer → Brand EMI.<br />
+            <b>3.</b> Enter mobile number &amp; PAN, amount, brand product, invoice; choose tenure.<br />
+            <b>4.</b> Customer's OTP is entered in the POS → charge slip prints with T&amp;C.
+          </SchemeBox>
+          <SchemeBox title="Pay by Link (customer not at the store)">
+            Active at all COCO, 24 franchisee stores and 1 dealer only — check it is enabled on your POS. Invoice name must be the original loan bearer.<br />
+            <b>1.</b> POS: Pay-by-Link → Brand EMI → amount → Submit → Godrej Interio → All Products.<br />
+            <b>2.</b> Enter invoice number, issuer bank, tenure, mobile number → Send Link.<br />
+            <b>3.</b> Customer opens the link → Proceed to Payment → card details → Pay Now.<br />
+            <b>4.</b> POS: Verify Pay-by-Link → reference number → Verify → Proceed → print the charge slip.
+          </SchemeBox>
           <SchemeBox title="Points to note">
             • Card EMI: 3 &amp; 6 months No Cost, 9 &amp; 12 months Low Cost.<br />
-            • HDFC Cardless EMI (debit-card customers who forgot the card) and Pay-by-Link work at franchisee / dealer stores.<br />
-            • Not on sweetener / ageing products, kitchen, institutional or security products · valid with exchange (XNG26 / XNGSCH26).<br />
-            • Bajaj also charges the customer a convenience fee · loan cancellation is between customer and bank.
+            • Interest is automated in the Pinelabs POS. Bajaj rates exclude GST.<br />
+            • HDFC debit card: only at franchisees / dealers with an HDFC TID — not at COCO.<br />
+            • COCO &amp; franchisee: valid on HF, HS, mattress or any combination of them. Selected dealers: HF, or HF + HS + mattress.<br />
+            • Valid with exchange (XNG26), exchange + consumer scheme (XNGSCH26) and Bestfest.<br />
+            • Not on sweetener / ageing products (unless the scheme circular says so), kitchen, institutional or security products.<br />
+            • Bajaj also charges the customer a convenience fee.<br />
+            • Refund / loan cancellation on card finance: customer deals directly with the bank · instant cashback is not refunded.
           </SchemeBox>
         </>)}
         {tab === 'cp' && isManager && (<>
@@ -11786,11 +11807,16 @@ function SchemeLibrary({ user }) {
           {!xmas && (<>
           <div style={{ fontSize: 12, fontWeight: 800, color: T.ink, marginBottom: 5 }}>Gift contribution (WPL w/o GST){win >= 0 ? ` · now: ${CP_Q326.giftWindows[win][2]}` : ''}</div>
           <SchemeTable head={['Gift', 'CPL', 'Early Bird 2 Oct–10 Nov', 'Golden 11–30 Nov', 'Last Chance 1–31 Dec']} rows={CP_Q326.gifts.map(g => [g[0], _inr(g[1]), _inr(g[2]), _inr(g[3]), _inr(g[4])])} />
-          <div style={{ fontSize: 12, fontWeight: 800, color: T.ink, marginBottom: 5 }}>Bajaj interest split — scheme period</div>
+          </>)}
+          {emiLive(today) && (<>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 5, flexWrap: 'wrap' }}><div style={{ fontSize: 12, fontWeight: 800, color: T.ink }}>Bajaj interest split — scheme period</div>{ended(EMI_FY27.till)}</div>
           <SchemeTable head={['Tenure', 'Interest', 'GI', 'Franchisee / dealer', 'Customer']} rows={EMI_FY27.bajajCp} />
+          <div style={{ fontSize: 12, fontWeight: 800, color: T.ink, marginBottom: 5 }}>Bajaj interest split — non-scheme period</div>
+          <SchemeTable head={['Tenure', 'Interest', 'GI', 'Franchisee / dealer', 'Customer']} rows={EMI_FY27.bajajCpOff} />
           <SchemeBox>
-            • Card EMI: during the scheme GI reimburses 3.5% across tenures and banks; outside the scheme 2.25%.<br />
-            • Dealer reimbursement only on HF, HF+HS, HF+Mattress, HF+HS+Mattress — none on standalone HS or mattress.<br />
+            • Card EMI, scheme period: GI reimburses 3.5% across tenures and banks (e.g. ICICI 6m 4.72% → GI 3.5%, franchisee / dealer 1.22%).<br />
+            • Card EMI, non-scheme period: GI reimburses 2.25%; No Cost — franchisee / dealer bears the rest; Low Cost — the rest is shared with the customer.<br />
+            • Selected dealers: no reimbursement on standalone HS or mattress.<br />
             • No reimbursement if minimum loan amount / approved tenure is not met.
           </SchemeBox>
           </>)}
@@ -12245,7 +12271,7 @@ function HomeScreen({ctx}) {
 
   const tiles = [
     { key:'book',    label:'Book an Order',        sub:'New customer order',        emoji:'🛒', bg:'linear-gradient(135deg,#0b6b3a 0%,#0e5c4f 100%)', onClick:()=>{ctx.setOrder({...BLANK_ORDER(),salesExec:user?.name||''});nav('order');} },
-    { key:'offerzone',label:'Offer Zone',           sub:(wedLive()?'💍 Wedding offer · ':'')+(ddoLive()?'🪔 Dhanteras coins · ':'')+(xmasLive()?'🎄 ':'')+(offersLive()?consumerScheme().code+' schemes · Bestfest & Sweetener':consumerScheme().code+' schemes'), emoji:'🔥', bg:'linear-gradient(135deg,#6d28d9 0%,#4c1d95 100%)', onClick:()=>nav('offerzone') },
+    { key:'offerzone',label:'Offer Zone',           sub:(emiLive()?'💳 EMI · ':'')+(wedLive()?'💍 Wedding offer · ':'')+(ddoLive()?'🪔 Dhanteras coins · ':'')+(xmasLive()?'🎄 ':'')+(offersLive()?consumerScheme().code+' schemes · Bestfest & Sweetener':consumerScheme().code+' schemes'), emoji:'🔥', bg:'linear-gradient(135deg,#6d28d9 0%,#4c1d95 100%)', onClick:()=>nav('offerzone') },
     { key:'catalogue',label:'Interio Catalogue',    sub:'Designs · key points · sizes', emoji:'🖼️', bg:'linear-gradient(135deg,#b07f00 0%,#1a1b1f 100%)', onClick:()=>nav('catalogue') },
     canManual && { key:'manual', label:'Manual Order', sub:'Admin & owner only',    emoji:'📝', bg:'linear-gradient(135deg,#334155 0%,#1e293b 100%)', onClick:()=>{ctx.setOrder({...BLANK_ORDER(),manualOrder:true,salesExec:user?.name||''});nav('order');} },
     { key:'reports', label:'Sales Summary',        sub:'Month-to-date report',      emoji:'📊', bg:'linear-gradient(135deg,#0e7490 0%,#155e75 100%)', onClick:()=>nav('reports') },
