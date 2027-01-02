@@ -31,7 +31,7 @@ var OPS_SHEET_ID    = '12RtOVqlOicoGlF2oLRBv3wB9eeludiz08AFKbhPcNqs';
 // CRM spreadsheet ("B2C FRANCHISE APP ORDER DETAILS 26-27") — one row per ordered item
 var CRM_SHEET_ID    = '1wFpK-WokcZB6k1vzG7B6JO5TdGHrUwdgvVm_-UQse54';
 var CRM_TAB_NAME    = 'B2C FRANCHISE APP ORDER DETAILS 26-27';
-var SCRIPT_VERSION  = 'v106';   // bump this whenever you redeploy
+var SCRIPT_VERSION  = 'v107';   // bump this whenever you redeploy
 // MIS_Daily tab (in the OPS sheet) — Godrej MIS committed-stock feed, imported by
 // the CRM dashboard (godrej-crm-streamlit) from the daily Godrej MIS e-mail.
 // Keyed by SO_NO (= the order's WON / Godrej SO number).
@@ -5354,7 +5354,9 @@ function handleEditLead(body) {
     put(C.amount, (amountIn === '' ? '' : (Number(amountIn) || amountIn)));
     if (C.fuSched >= 0) {
       var ed = row[C.date];
-      put(C.fuSched, _leadFollowupText((ed instanceof Date && !isNaN(ed.getTime())) ? _fmtDate(ed, Session.getScriptTimeZone() || 'Asia/Kolkata', 'yyyy-MM-dd') : String(ed || '').trim().slice(0, 10),
+      var etz = Session.getScriptTimeZone() || 'Asia/Kolkata';
+      put(C.fuSched, _leadFollowupText(_leadCountedFrom((ed instanceof Date && !isNaN(ed.getTime())) ? _fmtDate(ed, etz, 'yyyy-MM-dd') : String(ed || '').trim().slice(0, 10),
+        C.resets >= 0 ? _leadResetsStr(row[C.resets], etz) : ''),
         _leadFollowups(C.followups >= 0 ? row[C.followups] : '')));
     }
     sh.getRange(rowNum, 1, 1, ncol).setValues([row]);
@@ -5399,17 +5401,18 @@ function handleDeleteLead(body) {
       if (sv === slNo) { target = i; break; }
     }
     if (target < 0) return { ok: false, error: 'Lead #' + slNo + ' not found for ' + person };
-    // 30-day rule: a lead added from 1 Dec 2026 (it costs points when Lost) can be
-    // deleted by its salesperson only on the day it was added (to fix a mistake) —
-    // otherwise deleting it would dodge the Lost-lead deduction. Older leads cost
+    // A lead added or reset from 1 Dec 2026 (it can cost points when not converted) can
+    // be deleted by its salesperson only on the day it was added (to fix a mistake) —
+    // otherwise deleting it would dodge the deduction. Older leads cost
     // nothing and may still be deleted. An admin may delete any lead.
     if (_lookupRole(by) !== 'admin') {
       var dtz = Session.getScriptTimeZone() || 'Asia/Kolkata';
       var dv = vals[target][C.date];
       var ld = (dv instanceof Date && !isNaN(dv.getTime())) ? _fmtDate(dv, dtz, 'yyyy-MM-dd') : String(dv || '').trim().slice(0, 10);
       var todayD = _fmtDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');
-      if (/^\d{4}-\d{2}-\d{2}$/.test(ld) && ld >= LEAD_RULE_FROM && ld < todayD)
-        return { ok: false, error: 'Leads under the 30-day rule can only be deleted on the day they were added. Ask the admin.' };
+      var lr = (C.resets >= 0 ? _leadResetsStr(vals[target][C.resets], dtz) : '').split(',').pop();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(ld) && (ld >= LEAD_RULE_FROM || lr >= LEAD_RULE_FROM) && ld < todayD)
+        return { ok: false, error: 'A lead can only be deleted on the day it was added. Ask the admin.' };
     }
     var customer = (C.customer >= 0 && C.customer < vals[target].length) ? String(vals[target][C.customer] || '').trim() : '';
     sh.deleteRow(target + 2);
@@ -5439,11 +5442,28 @@ var LEAGUE_HEADERS = [
   'Date', 'Player', 'Team',
   'Reviews', 'HappyCalling', 'FollowupMissed', 'TimingPenalty', 'DressCode',
   'TeleConv', 'TeleConvReview', 'Notes', 'UpdatedBy', 'UpdatedAt',
-  'TargetAdj'   // signed ± points an admin awards / deducts for the sales target
+  'TargetAdj',  // signed ± points an admin awards / deducts
+  'ExtraMarks', // JSON { category: count } of LEAGUE_EXTRA_FIELDS
+  'Remarks'     // JSON { field: { t: remarks, by, at } } of every mark given by hand
 ];
 var LEAGUE_TARGETADJ_COL = 14;   // 1-based column of TargetAdj
 // Manual numeric fields the client sends / receives (order matters for the row).
 var LEAGUE_NUM_FIELDS = ['reviews','happyCalling','followupMissed','timingPenalty','dressCode','teleConv','teleConvReview'];
+// Later categories, kept together in the ExtraMarks column. Mirrors LEAGUE_MANUAL_FIELDS in the app.
+var LEAGUE_EXTRA_FIELDS = ['btlActivity','innovator','saleBooster','incompleteTasks','disciplineMark','leadFuManual','docMissing'];
+var LEAGUE_MARK_LABELS = { reviews: 'Reviews', followupMissed: 'Customer follow-ups missing', timingPenalty: 'Office timings', dressCode: 'Uniforms', targetAdj: 'Extra points',
+  btlActivity: 'BTL activity', innovator: 'Innovator', saleBooster: 'Sale Booster', incompleteTasks: 'Incomplete tasks', disciplineMark: 'Discipline', leadFuManual: 'Lead follow-ups', docMissing: 'Documentation missing' };
+function _leagueJson(v) {
+  try { var o = JSON.parse(String(v || '{}')); return (o && typeof o === 'object' && !Array.isArray(o)) ? o : {}; } catch (e) { return {}; }
+}
+// The manual marks of one League_Scores row: { field: count }.
+function _leagueMarks(r) {
+  var o = {}, x = _leagueJson(r[LEAGUE_TARGETADJ_COL]);
+  LEAGUE_NUM_FIELDS.forEach(function (f, i) { o[f] = Number(r[3 + i]) || 0; });
+  LEAGUE_EXTRA_FIELDS.forEach(function (f) { o[f] = Number(x[f]) || 0; });
+  o.targetAdj = Math.round(Number(r[LEAGUE_TARGETADJ_COL - 1]) || 0);
+  return o;
+}
 
 function _leagueTab() {
   var ss = SpreadsheetApp.openById(CRM_SHEET_ID);
@@ -5453,10 +5473,13 @@ function _leagueTab() {
     sh.appendRow(LEAGUE_HEADERS);
     try { sh.setFrozenRows(1); } catch (e) {}
   }
-  // Older tabs pre-date the TargetAdj column — add its header once.
+  // Older tabs pre-date the last columns — add them and their headers once.
+  var n = LEAGUE_HEADERS.length;
+  if (sh.getMaxColumns() < n) sh.insertColumnsAfter(sh.getMaxColumns(), n - sh.getMaxColumns());
   try {
-    if (!String(sh.getRange(1, LEAGUE_TARGETADJ_COL).getValue() || '').trim()) {
-      sh.getRange(1, LEAGUE_TARGETADJ_COL).setValue('TargetAdj');
+    var hdr = sh.getRange(1, 1, 1, n).getValues()[0];
+    for (var c = LEAGUE_TARGETADJ_COL; c <= n; c++) {
+      if (!String(hdr[c - 1] || '').trim()) sh.getRange(1, c).setValue(LEAGUE_HEADERS[c - 1]);
     }
   } catch (e) {}
   return sh;
@@ -5561,6 +5584,7 @@ function handleLeagueSaveSnapshots(body) {
     Object.keys(weeks).sort().forEach(function (ws) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(ws) || (Number(ws.slice(8, 10)) - 1) % 7 !== 0) return;
       if (all.weeks[ws]) return;                                        // frozen already — never overwrite
+      if (ws >= LEAD_MONTH_FROM && !((weeks[ws] || {}).v >= 4)) return;   // older app: still has the 30-day lead rule
       if (ws.slice(0, 7) >= LEAGUE_RULES2_FROM && ws.slice(8, 10) === '29' && !((weeks[ws] || {}).v >= 3)) return;   // older app: week 5 included earlier months' bills
       var we = _leagueWeekEndOf(ws);
       if (!(we < today || (closedMap[ws] && we <= today))) return;      // week not closed yet
@@ -5573,6 +5597,7 @@ function handleLeagueSaveSnapshots(body) {
     Object.keys(months).sort().forEach(function (mk) {
       if (!/^\d{4}-\d{2}$/.test(mk) || all.months[mk]) return;
       if (mk >= LEAGUE_RULES2_FROM && !((months[mk] || {}).v >= 3)) return;
+      if (mk >= LEAD_MONTH_FROM.slice(0, 7) && !((months[mk] || {}).v >= 4)) return;
       var y = Number(mk.slice(0, 4)), m = Number(mk.slice(5, 7)) - 1;
       var dim = new Date(y, m + 1, 0).getDate();
       if (mk + '-' + ('0' + dim).slice(-2) > today) return;              // month's last day hasn't come
@@ -6044,11 +6069,12 @@ function handleLeagueGet(p) {
       vals.forEach(function (r) {
         if (!r[1]) return;                       // no player → skip
         var o = { date: _leagueDate(r[0]), player: String(r[1] || ''), team: String(r[2] || '') };
-        LEAGUE_NUM_FIELDS.forEach(function (f, i) { o[f] = Number(r[3 + i]) || 0; });
+        var marks = _leagueMarks(r);
+        Object.keys(marks).forEach(function (f) { o[f] = marks[f]; });
+        o.remarks   = _leagueJson(r[LEAGUE_TARGETADJ_COL + 1]);
         o.notes     = String(r[10] || '');
         o.updatedBy = String(r[11] || '');
         o.updatedAt = _leagueDate(r[12]) ? String(r[12]) : '';
-        o.targetAdj = Math.round(Number(r[LEAGUE_TARGETADJ_COL - 1]) || 0);
         rows.push(o);
       });
     }
@@ -6122,7 +6148,11 @@ function handleLeagueSaveScore(body) {
     if (_leagueWeekFrozen(fws)) return { ok: false, error: 'That league week is closed and its score is frozen — it can no longer be changed.' };
   }
 
+  var lock = LockService.getScriptLock();
+  var haveLock = false;
   try {
+    haveLock = lock.tryLock(15000);
+    if (!haveLock) return { ok: false, error: 'The server is busy — please try again.' };
     var sh = _leagueTab();
     var tz = Session.getScriptTimeZone() || 'Asia/Kolkata';
     var stamp = _fmtDate(new Date(), tz, 'yyyy-MM-dd HH:mm:ss');
@@ -6143,16 +6173,36 @@ function handleLeagueSaveScore(body) {
         }
       }
     }
-    // Target ± points are ADMIN ONLY — anyone else keeps the stored value.
-    if (role !== 'admin') {
-      row[LEAGUE_TARGETADJ_COL - 1] = foundRow > 0 ? (Math.round(Number(sh.getRange(foundRow, LEAGUE_TARGETADJ_COL).getValue()) || 0)) : 0;
-    }
+    var prevRow = foundRow > 0 ? sh.getRange(foundRow, 1, 1, LEAGUE_HEADERS.length).getValues()[0] : [];
+    var prev = _leagueMarks(prevRow), prevRem = _leagueJson(prevRow[LEAGUE_TARGETADJ_COL + 1]);
+    // Extra ± points are ADMIN ONLY — anyone else keeps the stored value.
+    if (role !== 'admin') row[LEAGUE_TARGETADJ_COL - 1] = prev.targetAdj;
+    // An older app version knows neither the later categories nor remarks: keep them as stored.
+    var sent = (body && body.remarks && typeof body.remarks === 'object') ? body.remarks : null;
+    var extra = {};
+    LEAGUE_EXTRA_FIELDS.forEach(function (f) {
+      var n = sent ? Math.max(0, Math.round(Number(body[f]) || 0)) : prev[f];
+      if (n) extra[f] = n;
+    });
+    row.push(JSON.stringify(extra));
+    // Every mark that is new or changed needs remarks.
+    var now = _leagueMarks(row), rem = {}, missing = [], byName = String(_lookupName(by) || by);
+    Object.keys(LEAGUE_MARK_LABELS).forEach(function (f) {
+      if (!now[f]) return;
+      var same = now[f] === prev[f], old = prevRem[f];
+      var t = (f === 'targetAdj' && role !== 'admin') ? '' : String((sent && sent[f]) || '').trim().slice(0, 300);
+      if (!t) { if (!same) missing.push(LEAGUE_MARK_LABELS[f]); else if (old) rem[f] = old; return; }
+      rem[f] = (same && old && old.t === t) ? old : { t: t, by: byName, at: stamp };
+    });
+    if (missing.length) return { ok: false, error: 'Write remarks for: ' + missing.join(', ') + (sent ? '.' : '. Close and reopen the app to get the remarks box.') };
+    row.push(JSON.stringify(rem));
     if (foundRow > 0) sh.getRange(foundRow, 1, 1, LEAGUE_HEADERS.length).setValues([row]);
     else              sh.appendRow(row);
 
     _appendLog(by, '', 'LEAGUE_SCORE', player + ' @ ' + date);
-    return { ok: true, scriptVersion: SCRIPT_VERSION };
+    return { ok: true, remarks: true, scriptVersion: SCRIPT_VERSION };
   } catch (e) { return { ok: false, error: e.message }; }
+  finally { if (haveLock) { try { SpreadsheetApp.flush(); lock.releaseLock(); } catch (e) {} } }
 }
 
 // Settle the weekly sales-target points for finished weeks. The app computes each
@@ -6472,7 +6522,7 @@ function handleLeagueSaveConfig(body) {
     // Admin-adjustable point weights. Merge any provided keys over the stored map
     // (validated against the known criteria; values rounded to whole points).
     if (body && body.points && typeof body.points === 'object') {
-      var POINT_KEYS = ['salesConv','review','happyCalling','leadConv','leadBooked','leadCompleted','teleConv','teleConvReview','followupMissed','timingPenalty','dressCode','targetWeek','overdueDelivery','pendingWon','misOpen','leadLost','leadFollowup'];
+      var POINT_KEYS = ['salesConv','review','happyCalling','leadConv','leadBooked','leadCompleted','teleConv','teleConvReview','followupMissed','timingPenalty','dressCode','targetWeek','overdueDelivery','pendingWon','misOpen','leadLost','leadFollowup','leadConvBook','leadConvSame','leadNotConv','leadFuMiss'].concat(LEAGUE_EXTRA_FIELDS);
       var pts = {};
       try { pts = JSON.parse(props.getProperty('LEAGUE_POINTS') || '{}') || {}; } catch (e) { pts = {}; }
       POINT_KEYS.forEach(function (k) {
@@ -7738,17 +7788,32 @@ function _timeCellStr(v, disp) {
 }
 
 // ─── LEAD 30-DAY RULE: reset a Lost lead ──────────────────────────────────────
-// Every lead must convert within 30 days of being added (or of its last reset).
-// If it doesn't, the app marks it LOST and, for leads added from 1 Dec 2026
-// (LEAD_RULE_FROM), deducts league points from that salesperson on the day it
-// goes Lost (leads added earlier carry no deduction). A Lost lead can be reset within 7 days of going Lost —
-// that restarts its 30-day clock; after 7 days it simply stays Lost (it is never
+// Every lead must convert in the calendar month it was added or last reset (before
+// 2027: within 30 days). If it doesn't, the app marks it LOST and deducts league
+// points from that salesperson on the last day of that month. A Lost lead can be reset within 7 days of going Lost —
+// that restarts its clock; after 7 days it simply stays Lost (it is never
 // removed; only an admin can still reset it). The lifecycle
 // itself is computed in the app (it needs the order book to see conversions);
 // the backend only records reset dates in the RESETS column.
 var LEAD_RULE_FROM        = '2026-12-01';   // only leads added on/after this date cost points when Lost
 var LEAD_LOST_MARK_FROM   = '2026-12-18';   // rule went live: earliest start of a 7-day reset window
 var LEAD_CONVERT_DAYS     = 30;
+// From 2027 a lead must convert in the calendar month it was added / reset (the app
+// works out the points). An older lead that was not Lost when that rule went live
+// (LEAD_MONTH_CUT) is counted from 1 Jan 2027. Mirrors leadCountedFrom() in the app.
+var LEAD_MONTH_FROM       = '2027-01-01';
+var LEAD_MONTH_CUT        = '2027-01-02';
+function _leadCountedFrom(date, resets) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) || date >= LEAD_MONTH_FROM) return date;
+  var last = String(resets || '').split(',').filter(function (x) { return x > date && x < LEAD_MONTH_FROM; }).sort().pop() || date;
+  return _isoAddDays(last, LEAD_CONVERT_DAYS) >= LEAD_MONTH_CUT ? LEAD_MONTH_FROM : date;
+}
+// Last day on which a lead whose clock started on `start` can still convert in time.
+function _leadDeadline(start) {
+  if (start < LEAD_MONTH_FROM) return _isoAddDays(start, LEAD_CONVERT_DAYS);
+  var y = Number(start.slice(0, 4)), m = Number(start.slice(5, 7));
+  return start.slice(0, 8) + ('0' + new Date(Date.UTC(y, m, 0)).getUTCDate()).slice(-2);
+}
 var LEAD_RESET_GRACE_DAYS = 7;
 
 function _isoAddDays(iso, n) {
@@ -7803,12 +7868,13 @@ function handleResetLead(body) {
     var prev = _leadResetsStr(vals[target][C.resets], tz);
     var list = prev ? prev.split(',') : [];
     var start = list.length ? list[list.length - 1] : leadDate;
+    if (start < LEAD_MONTH_FROM) start = _leadCountedFrom(leadDate, prev) === LEAD_MONTH_FROM ? LEAD_MONTH_FROM : start;
     if (_lookupRole(by) !== 'admin') {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(leadDate))
         return { ok: false, error: 'This lead has no date — nothing to reset.' };
-      var lostOn  = _isoAddDays(start, LEAD_CONVERT_DAYS + 1);
+      var lostOn  = _isoAddDays(_leadDeadline(start), 1);
       var resetBy = _isoAddDays(lostOn > LEAD_LOST_MARK_FROM ? lostOn : LEAD_LOST_MARK_FROM, LEAD_RESET_GRACE_DAYS);
-      if (today < lostOn)  return { ok: false, error: 'This lead is not Lost yet — it can be reset only after its 30 days run out.' };
+      if (today < lostOn)  return { ok: false, error: 'This lead is not Lost yet — it can be reset only after its month is over.' };
       if (today > resetBy) return { ok: false, error: 'This lead has been Lost for more than 7 days — it stays Lost. Only an admin can reset it now.' };
     }
     if (list.indexOf(today) < 0) list.push(today);
@@ -7832,7 +7898,7 @@ function handleResetLead(body) {
 // early moves the later dates (they count from the day it was done); after a missed
 // one the next date counts from the missed due date. A date that passes without an
 // update is missed for good: it can't be filled in later. The league effects
-// (−2 per miss, no conversion points) are worked out in the app, which has the
+// (−1 per miss, no conversion points) are worked out in the app, which has the
 // order book. Mirrors leadFollowupPlan() in the app.
 //
 // Each lead's follow-ups are stored in its own row, in the FOLLOWUPS column, as a
@@ -7853,6 +7919,7 @@ function _leadFollowups(v) {
 
 // The four stages of a lead: [{ stage, due, date|'' }], or [] when the lead has no
 // follow-up schedule (no date, or added before the rule).
+// `leadDate` is the day the lead is counted from (_leadCountedFrom).
 function _leadFollowupStages(leadDate, list) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(leadDate || '')) || leadDate < LEAD_FOLLOWUP_FROM) return [];
   var prev = leadDate;
@@ -7860,6 +7927,7 @@ function _leadFollowupStages(leadDate, list) {
     var due = _isoAddDays(prev, gap);
     var rec = list.filter(function (f) { return Number(f.stage) === i + 1; })[0];
     prev = rec ? rec.date : due;
+    if (prev < leadDate) prev = leadDate;
     return { stage: i + 1, due: due, date: rec ? rec.date : '' };
   });
 }
@@ -7923,7 +7991,7 @@ function handleAddLeadFollowup(body) {
       var same = String(r[C.contact] || '').trim() === str('contact', 60) && String(r[C.customer] || '').trim() === str('customer', 200) && date === str('leadDate', 10);
       var score = (sl === slNo ? 1 : 0) + (same ? 2 : 0);
       if (sl !== slNo && sl !== '') score = 0;
-      if (score > bestScore) { bestScore = score; best = { row: i + 2, date: date, customer: String(r[C.customer] || '').trim(), list: _leadFollowups(C.followups >= 0 ? r[C.followups] : '') }; }
+      if (score > bestScore) { bestScore = score; best = { row: i + 2, date: _leadCountedFrom(date, C.resets >= 0 ? _leadResetsStr(r[C.resets], tz) : ''), customer: String(r[C.customer] || '').trim(), list: _leadFollowups(C.followups >= 0 ? r[C.followups] : '') }; }
     });
     return best;
   }

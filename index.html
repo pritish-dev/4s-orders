@@ -4474,7 +4474,7 @@ function App() {
   async function doSaveLeagueScore(entry) {
     try {
       const res = await apiPost({ action:'saveLeagueScore', by:user?.username||user?.name||'', ...entry });
-      if (res && res.ok) { await loadLeague({silent:true}); showToast('Score saved ✓'); return true; }
+      if (res && res.ok) { await loadLeague({silent:true}); if (res.remarks) showToast('Score saved ✓'); else showToast('Score saved, but the server is still updating: remarks and new categories were not stored. Save again in a few minutes.','bad'); return true; }
       showToast((res && res.error) || 'Save failed','bad'); return false;
     } catch(e) { showToast(e.message,'bad'); return false; }
   }
@@ -4631,7 +4631,7 @@ function App() {
   async function doResetLead(entry) {
     try {
       const res = await apiPost({ action:'resetLead', by:user?.username||user?.name||'', ...entry });
-      if (res && res.ok) { await loadLeads({silent:true}); showToast('Lead reset ✓ — 30 days start again today'); return true; }
+      if (res && res.ok) { await loadLeads({silent:true}); showToast('Lead reset ✓ — counted from today, convert it this month'); return true; }
       showToast((res && res.error) || 'Could not reset lead','bad'); return false;
     } catch(e) { showToast(e.message,'bad'); return false; }
   }
@@ -5402,7 +5402,18 @@ const LEAGUE_TEAMS = [
 // any of these from the app (the "Points system" editor); the overrides are kept
 // in the backend and merged over these defaults by leaguePts().
 const LEAGUE_PTS = { salesConv:1, review:1, happyCalling:1, teleConv:4, teleConvReview:6, leadBooked:1, leadCompleted:5, followupMissed:-1, timingPenalty:-1, dressCode:-1, targetWeek:5,
-  overdueDelivery:-1, pendingWon:-1, misOpen:-1, leadLost:-5, leadFollowup:-2 };
+  overdueDelivery:-1, pendingWon:-1, misOpen:-1, leadLost:-5, leadFollowup:-2,
+  // Lead points from LEAD_MONTH_FROM on (the four lead weights above only serve earlier months).
+  leadConvBook:1, leadConvSame:5, leadNotConv:-5, leadFuMiss:-1,
+  // Categories given by hand, always with remarks (see LEAGUE_MANUAL_FIELDS).
+  incompleteTasks:-1, disciplineMark:-1, leadFuManual:-1, docMissing:-1, btlActivity:1, innovator:1, saleBooster:1 };
+// The weights in force in the month of `iso`. From LEAD_MONTH_FROM a conversion is
+// worth leadConvBook (+1), or leadConvSame (+5) IN TOTAL once its order is also closed
+// in the lead's own month — so closing it adds only the difference.
+function leagueMonthPts(P, iso){
+  return String(iso||'').slice(0,10) < LEAD_MONTH_FROM ? P
+    : { ...P, leadBooked:P.leadConvBook, leadCompleted:P.leadConvSame-P.leadConvBook, leadLost:P.leadNotConv, leadFollowup:P.leadFuMiss };
+}
 // Weekly sales-target points are settled automatically from this week onward.
 const TARGET_WEEKS_FROM = '2026-11-01';
 // From this month on: week 5 is scored against the ENTIRE monthly target, and the
@@ -5655,14 +5666,14 @@ function leagueSnapOfWeek(std, win, bill){
         tgtRaw: r1(p.tgtRaw), discRaw: { overdue:r1(p.discRaw&&p.discRaw.overdue), pendingWon:r1(p.discRaw&&p.discRaw.pendingWon), misOpen:r1(p.discRaw&&p.discRaw.misOpen), pts:r1(p.discRaw&&p.discRaw.pts) } };
     }),
   }));
-  return { v:leagueRules2(win.startISO)?3:1, start:win.startISO, end:win.endISO, teams, billKeys };
+  return { v:win.startISO>=LEAD_MONTH_FROM?4:leagueRules2(win.startISO)?3:1, start:win.startISO, end:win.endISO, teams, billKeys };
 }
 // Rebuild a closed week's standings from its snapshot. The admin's minus-point
 // revisions and minus-points switch for that week are applied on top. A week
 // frozen before the lead 30-day rule existed has no leadLost figure: its Lost-lead
 // deductions (leads that went Lost inside that week) are added on top, live.
 function leagueWeekFromSnap(snap, league, teams, win, leadMap){
-  const PTS = leaguePts(league), ws = win.startISO;
+  const PTS = leagueMonthPts(leaguePts(league), win.startISO), ws = win.startISO;
   const built = teams.map(base=>{
     const st = (snap.teams||[]).find(t=>t.id===base.id) || { players:[] };
     const players = (st.players||[]).map(sp=>{
@@ -5750,19 +5761,26 @@ function leaguePts(league){
 // The point values an admin can adjust from the app. "Conversion" (a lead that
 // books an order) leads the list; the rest of the points system follows.
 const LEAGUE_PTS_EDITABLE = [
-  { key:'leadBooked',     label:'Lead conversion (on booking)', hint:'auto · a lead you added books an order (matched by phone)' },
-  { key:'leadCompleted',  label:'Lead conversion — installed (extra)', hint:'auto · extra once that order is Complete (Installation Done)' },
+  { key:'leadConvBook',   label:'Lead converted',            hint:'auto · a lead you added books an order (matched by phone), no follow-up missed' },
+  { key:'leadConvSame',   label:'Lead converted and order closed in the same month', hint:'auto · total for that lead, in place of the points above · no follow-up missed' },
   { key:'salesConv',      label:'Sales conversion',          hint:'auto · per order booked (excl. B2B)' },
   { key:'review',         label:'Review',                    hint:'manual' },
   { key:'happyCalling',   label:'Happy calling',             hint:'auto · order with a Happy Code' },
-  { key:'followupMissed', label:'Missed follow-up (orders)', hint:'manual · penalty' },
-  { key:'timingPenalty',  label:'Timing',                    hint:'manual · penalty' },
-  { key:'dressCode',      label:'Dress code',                hint:'manual · penalty' },
+  { key:'btlActivity',    label:'BTL activity',              hint:'manual' },
+  { key:'innovator',      label:'Innovator',                 hint:'manual' },
+  { key:'saleBooster',    label:'Sale Booster',              hint:'manual' },
+  { key:'incompleteTasks',label:'Incomplete tasks',          hint:'manual · penalty' },
+  { key:'dressCode',      label:'Uniforms',                  hint:'manual · penalty' },
+  { key:'timingPenalty',  label:'Office timings',            hint:'manual · penalty' },
+  { key:'disciplineMark', label:'Discipline',                hint:'manual · penalty' },
+  { key:'leadFuManual',   label:'Lead follow-ups',           hint:'manual · penalty' },
+  { key:'docMissing',     label:'Documentation missing',     hint:'manual · penalty' },
+  { key:'followupMissed', label:'Customer follow-ups missing', hint:'manual · penalty' },
   { key:'targetWeek',     label:'Weekly bill sales target (+)', hint:'auto · weeks 1–4: + if monthly target ÷ 4 met in the week · week 5: no weekly target, + if 100% of the monthly target is met · no minus' },
   { key:'overdueDelivery',label:'Overdue delivery',          hint:'auto · per order, every week · penalty' },
   { key:'pendingWon',     label:'Pending WON > 24 h',        hint:'auto · per order, every week · penalty' },
-  { key:'leadLost',       label:'Lead lost (not converted in 30 days)', hint:'auto · per lead added from 1 Dec 2026 not converted within 30 days of adding / reset, in the week it goes Lost · penalty' },
-  { key:'leadFollowup',   label:'Lead follow-up missed',     hint:'auto · from 1 Jan 2027 · per follow-up of a lead not updated by its due date · penalty' },
+  { key:'leadNotConv',    label:'Lead not converted in its month', hint:'auto · per lead not converted in the month it was added / reset, on the last day of that month · penalty' },
+  { key:'leadFuMiss',     label:'Lead follow-up missed',     hint:'auto · per follow-up of a lead not updated by its due date · penalty' },
   { key:'misOpen',        label:'MIS committed, not closed', hint:'auto · per order not delivered / not fully paid, every week · penalty' },
 ];
 // ── Weekly order-discipline deductions ─────────────────────────────────────
@@ -5850,22 +5868,38 @@ function disciplinePts(counts, PTS){
 function _ptsTxt(n){ n=Number(n)||0; return (n>0?'+':'')+n+' point'+(Math.abs(n)===1?'':'s'); }
 // Normalise a phone number to its last 10 digits for lead↔order matching.
 function _normPhone(v){ const d=String(v||'').replace(/\D/g,''); return d.length>10 ? d.slice(-10) : d; }
-// ── Lead 30-day rule ─────────────────────────────────────────────────────────
+// ── Lead month rule (from LEAD_MONTH_FROM, 1 Jan 2027) ─────────────────────────
+// A lead must convert in the calendar month it was added (or last reset). If it
+// doesn't, it costs PTS.leadNotConv (−5), charged on the LAST DAY of that month (an
+// order booked that same day takes it off again), and turns Lost the next day. An
+// order booked later still converts it, for +1 only. A conversion is +1, or +5 in
+// total when its order is also CLOSED in that month (see leadOrderSameMonth).
+// Every older lead that was neither converted before 1 Jan nor Lost on the day the
+// rule went live (LEAD_MONTH_CUT) is counted as added on 1 Jan 2027 — its clock and
+// its follow-up dates start there. The date in the sheet is left as it is. Leads
+// already Lost by then stay Lost and cost nothing. Mirrored in Code.gs.
+const LEAD_MONTH_FROM = '2027-01-01';
+const LEAD_MONTH_CUT  = '2027-01-02';
+// The date a lead is counted from: 1 Jan 2027 for an older lead still open then.
+function leadCountedFrom(date, resets){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date) || date>=LEAD_MONTH_FROM) return date;
+  const last = _leadResetList(date, resets).filter(x=>x<LEAD_MONTH_FROM).pop() || date;
+  return _isoAddDays(last, LEAD_CONVERT_DAYS)>=LEAD_MONTH_CUT ? LEAD_MONTH_FROM : date;
+}
+function _leadResetList(date, resets){ return String(resets||'').split(/[,;\s]+/).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x) && x>date).sort(); }
+// ── Lead 30-day rule (leads before LEAD_MONTH_FROM) ──────────────────────────
 // Every dated lead must convert (an order booked for its contact number by the
 // same salesperson, on a later day than it was added) within LEAD_CONVERT_DAYS
 // days of being added — or of its last reset. If it doesn't, it turns LOST the
-// next day. Only leads ADDED on/after LEAD_RULE_FROM (1 Dec 2026) cost points:
-// the salesperson loses PTS.leadLost (−5) in the league week of each date such a
-// lead goes Lost. Leads added before 1 Dec (e.g. added 10 Nov, Lost 11 Dec) are
-// marked Lost with no deduction — even if reset and Lost again. A Lost lead can be reset (Leads
-// screen) within LEAD_RESET_GRACE_DAYS days, which restarts its 30-day clock;
+// next day, at no cost. A Lost lead can be reset (Leads
+// screen) within LEAD_RESET_GRACE_DAYS days, which restarts its clock;
 // left Lost longer, it stays Lost for good (`expired`) — it is never removed, an
 // order booked after that doesn't convert it, and only an admin can still reset it.
 // Leads that were already Lost when the rule went live (LEAD_LOST_MARK_FROM) get
 // their 7-day reset window from that date. Reset
 // dates live in the RESETS column of the salesperson's leads tab. Mirrors
 // handleResetLead in the backend.
-const LEAD_RULE_FROM = '2026-12-01';       // only leads added on/after this date cost points when Lost
+const LEAD_RULE_FROM = '2026-12-01';       // leads added on/after this date can't be deleted later by their salesperson
 const LEAD_LOST_MARK_FROM = '2026-12-18';  // the rule went live: earliest start of any 7-day reset window
 const LEAD_CONVERT_DAYS = 30;
 const LEAD_RESET_GRACE_DAYS = 7;
@@ -5890,14 +5924,15 @@ function _leadOrderDates(orders, personKey){
   m.forEach(a=>a.sort()); m.all.forEach(a=>a.sort());
   return m;
 }
-// The state of one lead under the 30-day rule:
+// The state of one lead under the month rule (30-day rule before 2027):
 //   { tracked, penalised, status:'converted'|'open'|'lost', expired (lost), convISO,
 //     deadline, daysLeft (open), lostOn, resetBy, daysToReset (lost),
-//     lostCount, lost:[lostOn…] }
+//     cycleStart, recounted, lostCount, lost:[date…] }
 // `lostCount` is how many times the lead went Lost (a reset lead can go Lost
-// again). `lost` lists the Lost dates that cost points (one −5 each) — empty for
-// a lead added before LEAD_RULE_FROM. `penalised`: the lead was added on/after
-// LEAD_RULE_FROM, so its Lost dates cost points. A lead with no date is not tracked.
+// again). `lost` lists the dates on which it cost points (one −5 each): only ever
+// under the month rule. `penalised`: the lead is (or was) under the month rule.
+// `cycleStart`: the day its current clock started; `recounted`: counted from 1 Jan
+// 2027 instead of its own date. A lead with no date is not tracked.
 function leadLifecycle(l, phoneDates, today){
   today = today || _todayISO();
   const d = String((l&&l.date)||'').slice(0,10);
@@ -5907,31 +5942,42 @@ function leadLifecycle(l, phoneDates, today){
     const conv = dates.length ? dates[dates.length-1] : null;
     return { tracked:false, penalised:false, status:conv?'converted':'open', convISO:conv, lost:[], lostCount:0 };
   }
-  const resets = String((l&&l.resets)||'').split(/[,;\s]+/).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x) && x>d).sort();
+  const resets = _leadResetList(d, l&&l.resets);
+  // Added and sold on the same day: nothing left to convert, so never charged.
+  if(d>=LEAD_MONTH_FROM && dates.includes(d)) return { tracked:true, penalised:true, status:'converted', convISO:d, cycleStart:d, lost:[], lostCount:0 };
   const firstIn = (a,b) => dates.find(x=>x>d && x>=a && x<=b) || null;
   const lost = [];
   let lostCount = 0, S = d, ri = 0;
-  const penalised = d>=LEAD_RULE_FROM;
-  const R = o => ({ tracked:true, penalised, lost, lostCount, ...o });
+  let penalised = false, recounted = false;
+  const R = o => ({ tracked:true, penalised, recounted, cycleStart:S, lost, lostCount, ...o });
   for(let guard=0; guard<500; guard++){
-    const deadline = _isoAddDays(S, LEAD_CONVERT_DAYS);
     const next = ri<resets.length ? resets[ri] : null;
+    if(S<LEAD_MONTH_FROM && !(next && next<LEAD_MONTH_FROM) && _isoAddDays(S, LEAD_CONVERT_DAYS)>=LEAD_MONTH_CUT){
+      const c = firstIn(S, _isoAddDays(LEAD_MONTH_FROM,-1)); if(c) return R({ status:'converted', convISO:c });
+      S = LEAD_MONTH_FROM; recounted = true;     // still open on 1 Jan 2027 → counted from there
+    }
+    const monthly = S>=LEAD_MONTH_FROM;
+    if(monthly) penalised = true;
+    const deadline = monthly ? _leagueMonthEndISO(S.slice(0,7)) : _isoAddDays(S, LEAD_CONVERT_DAYS);
     if(next && next<=deadline){            // reset while still active (admin) — clock restarts
       const c = firstIn(S, _isoAddDays(next,-1)); if(c) return R({ status:'converted', convISO:c });
       S = next; ri++; continue;
     }
     const c = firstIn(S, deadline);
     if(c) return R({ status:'converted', convISO:c });
-    if(today<=deadline) return R({ status:'open', deadline, daysLeft:_isoDaysBetween(today, deadline), cycleStart:S });
+    if(monthly && today>=deadline) lost.push(deadline);      // −5 on the month's last day
+    if(today<=deadline) return R({ status:'open', deadline, daysLeft:_isoDaysBetween(today, deadline) });
     const lostOn = _isoAddDays(deadline, 1);
-    lostCount++; if(penalised) lost.push(lostOn);
+    lostCount++;
     const resetBy = _isoAddDays(lostOn>LEAD_LOST_MARK_FROM ? lostOn : LEAD_LOST_MARK_FROM, LEAD_RESET_GRACE_DAYS);
     // Booked while Lost (within the reset window): converted, but the −5 stays.
-    const gapEnd = next && _isoAddDays(next,-1)<resetBy ? _isoAddDays(next,-1) : resetBy;
+    // Under the month rule any later order converts it (+1 only).
+    const lastDay = monthly ? '9999-12-31' : resetBy;
+    const gapEnd = next && _isoAddDays(next,-1)<lastDay ? _isoAddDays(next,-1) : lastDay;
     const cg = firstIn(lostOn, gapEnd);
     if(cg) return R({ status:'converted', convISO:cg });
     if(next){ S = next; ri++; continue; }
-    return R({ status:'lost', expired:today>resetBy, lostOn, resetBy, daysToReset:_isoDaysBetween(today, resetBy) });
+    return R({ status:'lost', monthly, expired:today>resetBy, lostOn, resetBy, daysToReset:_isoDaysBetween(today, resetBy) });
   }
   return R({ status:'open' });
 }
@@ -5941,9 +5987,10 @@ function leadLifecycle(l, phoneDates, today){
 // was added (`after`), and, for a lead that stays Lost under the 30-day rule, no
 // later than its reset window (`until`). `conv` is the date the lead converted and
 // `missed` whether it has a missed follow-up (then it earns no conversion points).
-// Each Map also carries `.lost` — every date one of the player's leads went Lost
-// (−5 each in the league week of that date) — and `.fuMissed`, the dates on which a
-// missed lead follow-up is charged (−2 each).
+// `start` is the day the lead's clock started. Each Map also carries `.lost` — every
+// date one of the player's leads cost points for not converting (−5 each in the league
+// week of that date) — and `.fuMissed`, the dates on which a missed lead follow-up is
+// charged (−1 each).
 function leadContactMap(leads, orders){
   const map = {};
   const today = _todayISO();
@@ -5958,8 +6005,8 @@ function leadContactMap(leads, orders){
       const fu = leadFollowupPlan(l, phoneDates.all.get(p), today);
       fu.charged.forEach(x=>m.fuMissed.push(x));
       if(!(p&&p.length>=10)) return;
-      const w = { after:String((l&&l.date)||'').slice(0,10), until: (lc.status==='lost' && lc.expired) ? lc.resetBy : null,
-                  conv: lc.convISO||null, missed: fu.missed.length>0 };
+      const w = { after:String((l&&l.date)||'').slice(0,10), until: (lc.status==='lost' && lc.expired && !lc.monthly) ? lc.resetBy : null,
+                  conv: lc.convISO||null, missed: fu.missed.length>0, start: lc.cycleStart||'' };
       if(!m.has(p)) m.set(p,[]);
       m.get(p).push(w);
     });
@@ -5972,12 +6019,20 @@ function leadContactMap(leads, orders){
 // of the leads it converts may have a missed follow-up. The leads it converts are
 // those still open when it was booked — so adding the customer again as a fresh lead
 // doesn't clear a miss — or, for a further order after the conversion, the latest one.
-function leadOrderEarns(ws, iso){
+function _leadsOfOrder(ws, iso){
   const hit = (ws||[]).filter(w=>(!w.after || iso>w.after) && (!w.until || iso<=w.until));
-  if(!hit.length) return false;
-  let rel = hit.filter(w=>!w.conv || w.conv>=iso);
-  if(!rel.length) rel = [hit.reduce((a,b)=>String(b.after||'')>String(a.after||'')?b:a)];
-  return !rel.some(w=>w.missed);
+  if(!hit.length) return [];
+  const rel = hit.filter(w=>!w.conv || w.conv>=iso);
+  return rel.length ? rel : [hit.reduce((a,b)=>String(b.after||'')>String(a.after||'')?b:a)];
+}
+function leadOrderEarns(ws, iso){
+  const rel = _leadsOfOrder(ws, iso);
+  return rel.length>0 && !rel.some(w=>w.missed);
+}
+// Was the order booked AND closed in the month the lead was added (or reset)?
+function leadOrderSameMonth(ws, iso, closedISO){
+  const mk = iso.slice(0,7);
+  return String(closedISO||'').slice(0,7)===mk && _leadsOfOrder(ws, iso).some(w=>String(w.start||'').slice(0,7)===mk);
 }
 // ── Lead follow-ups ──────────────────────────────────────────────────────────
 // Every lead added on/after LEAD_FOLLOWUP_FROM gets four follow-up dates at once:
@@ -5985,9 +6040,10 @@ function leadOrderEarns(ws, iso){
 // of the 2nd, 4th within 10 days of the 3rd. The later dates count from the day the
 // previous follow-up was done (or, if it was missed, from its due date). A due date
 // that passes without an update is missed for good, unless the customer had already
-// booked by then. Each miss costs PTS.leadFollowup (−2) in the league week of the
+// booked by then. Each miss costs PTS.leadFuMiss (−1) in the league week of the
 // day after the due date, from LEAD_FOLLOWUP_PENALTY_FROM, and a lead with any
-// missed follow-up earns no conversion points. Mirrors _leadFollowupStages() in
+// missed follow-up earns no conversion points. A lead counted from 1 Jan 2027 (see
+// leadCountedFrom) has its follow-up dates from that day. Mirrors _leadFollowupStages() in
 // the backend, which alone decides whether an update is accepted.
 const LEAD_FOLLOWUP_FROM = '2026-12-28';
 const LEAD_FOLLOWUP_PENALTY_FROM = '2027-01-01';
@@ -6004,12 +6060,13 @@ function leadFollowupPlan(l, bookings, today){
   today = today || _todayISO();
   const recs = Array.isArray(l&&l.followups) ? l.followups : [];
   const d = String((l&&l.date)||'').slice(0,10);
-  const tracked = /^\d{4}-\d{2}-\d{2}$/.test(d) && d>=LEAD_FOLLOWUP_FROM;
+  const from = leadCountedFrom(d, l&&l.resets);
+  const tracked = /^\d{4}-\d{2}-\d{2}$/.test(d) && from>=LEAD_FOLLOWUP_FROM;
   const out = { tracked, stages:[], extras:recs.filter(r=>Number(r.stage)>LEAD_FOLLOWUP_GAPS.length), current:null, dueToday:false, missed:[], charged:[] };
   if(!tracked) return out;
   const booked = (bookings||[]).find(x=>x>=d) || null;
   const asOf = booked && booked<today ? booked : today;
-  let prev = d;
+  let prev = from;
   LEAD_FOLLOWUP_GAPS.forEach((gap,i)=>{
     const due = _isoAddDays(prev, gap);
     const rec = recs.find(r=>Number(r.stage)===i+1) || null;
@@ -6023,6 +6080,7 @@ function leadFollowupPlan(l, bookings, today){
     if(status==='open'){ out.current = st; out.dueToday = due===today; }
     out.stages.push(st);
     prev = rec ? String(rec.date||due) : due;
+    if(prev<from) prev = from;
   });
   return out;
 }
@@ -6122,14 +6180,37 @@ function leadFollowupMessages(l, stage, senderName){
 // Happy calling is NOT here: it is now awarded automatically from orders that carry
 // a Happy Code (see leagueAuto), so it is no longer entered by hand.
 const LEAGUE_MANUAL_FIELDS = [
-  { key:'reviews',        ptsKey:'review',         label:'Reviews',           tone:'good' },
-  { key:'followupMissed', ptsKey:'followupMissed', label:'Missed follow-ups', tone:'bad'  },
-  { key:'timingPenalty',  ptsKey:'timingPenalty',  label:'Timing',            tone:'bad'  },
-  { key:'dressCode',      ptsKey:'dressCode',      label:'Dress code',        tone:'bad'  },
+  // Every mark given here needs remarks; they show when the mark is tapped on the board.
+  // To add a category: a line here, its weight in LEAGUE_PTS (+ LEAGUE_PTS_EDITABLE) and
+  // its key in LEAGUE_EXTRA_FIELDS / POINT_KEYS in Code.gs. Its column appears by itself.
+  { key:'reviews',         ptsKey:'review',          label:'Reviews',                     short:'Reviews',       tone:'good' },
+  { key:'btlActivity',     ptsKey:'btlActivity',     label:'BTL activity',                short:'BTL activity',  tone:'good' },
+  { key:'innovator',       ptsKey:'innovator',       label:'Innovator',                   short:'Innovator',     tone:'good' },
+  { key:'saleBooster',     ptsKey:'saleBooster',     label:'Sale Booster',                short:'Sale Booster',  tone:'good' },
+  { key:'incompleteTasks', ptsKey:'incompleteTasks', label:'Incomplete tasks',            short:'Incomp. tasks', tone:'bad' },
+  { key:'dressCode',       ptsKey:'dressCode',       label:'Uniforms',                    short:'Uniforms',      tone:'bad' },
+  { key:'timingPenalty',   ptsKey:'timingPenalty',   label:'Office timings',              short:'Office timings',tone:'bad' },
+  { key:'disciplineMark',  ptsKey:'disciplineMark',  label:'Discipline',                  short:'Discipline',    tone:'bad' },
+  { key:'leadFuManual',    ptsKey:'leadFuManual',    label:'Lead follow-ups',             short:'Lead follow-ups',tone:'bad' },
+  { key:'docMissing',      ptsKey:'docMissing',      label:'Documentation missing',       short:'Docs missing',  tone:'bad' },
+  { key:'followupMissed',  ptsKey:'followupMissed',  label:'Customer follow-ups missing', short:'Cust. follow-ups',tone:'bad' },
   // Signed: the admin adds (+) or deducts (−) points for the sales target, judged
   // against the weekly share of the player's monthly target. Each unit = 1 point.
-  { key:'targetAdj',      ptsKey:null,             label:'Target ± points',   tone:'signed', signed:true },
+  { key:'targetAdj',      ptsKey:null,             label:'Extra ± points',   short:'Extra ±', tone:'signed', signed:true },
 ];
+const LEAGUE_MANUAL_BAD = LEAGUE_MANUAL_FIELDS.filter(f=>f.tone==='bad');
+// Points of a set of manual marks { fieldKey: count }.
+function leagueManualPts(man, PTS){
+  return LEAGUE_MANUAL_FIELDS.reduce((s,f)=>s+(Number(man&&man[f.key])||0)*(f.signed?1:(Number(PTS[f.ptsKey])||0)),0);
+}
+// The single entries behind one player's marks in a category: [{date, count, text, by}].
+function leagueMarkEntries(scores, playerName, key, startISO, endISO){
+  return (scores||[]).filter(s=>{
+    const d=String(s.date||'').slice(0,10);
+    return String(s.player||'').trim().toLowerCase()===playerName.toLowerCase() && d>=startISO && d<=endISO && Number(s[key]);
+  }).map(s=>{ const m=(s.remarks||{})[key]||{}; return { date:String(s.date).slice(0,10), count:Number(s[key]), text:String(m.t||''), by:String(m.by||'') }; })
+    .sort((a,b)=>a.date.localeCompare(b.date));
+}
 const _pad2 = n => String(n).padStart(2,'0');
 function _isoOf(d){ return d.getFullYear()+'-'+_pad2(d.getMonth()+1)+'-'+_pad2(d.getDate()); }
 function _todayISO(){ return istTodayISO(); }
@@ -6195,7 +6276,7 @@ function leagueTeamsFor(league, monthKey){
 // `leadPhones` (optional) is a Map of the player's lead contact numbers (last 10
 // digits) → that phone's leads (see leadContactMap / leadOrderEarns). An order whose customer phone is in that
 // map, booked on a LATER calendar day than the lead was added (e.g. lead added on
-// Saturday, sale on Sunday), is a converted lead and earns +6 (leadConv), credited
+// Saturday, sale on Sunday), is a converted lead and earns points (leadConv), credited
 // to the week the order was booked. A sale on the SAME day the lead was added, or
 // an order that predates the lead, does NOT convert it — no points.
 function leagueAuto(orders, matchKey, startISO, endISO, leadPhones){
@@ -6223,7 +6304,11 @@ function leagueAuto(orders, matchKey, startISO, endISO, leadPhones){
     if(leadPhones && leadPhones.size){ const ph=_normPhone(o.phone); if(ph && ph.length>=10 && leadPhones.has(ph))isLead=leadOrderEarns(leadPhones.get(ph), iso); }
     // Extra lead points once the converted order is Complete (Installation Done),
     // credited to the week it was completed (the Happy Code date), else the booking date.
-    if(isLead && isOrderCompleted(o)){
+    // From 2027 only when the order is closed (as for the Blue Cap) in the lead's own month.
+    if(isLead && leagueOrderCompleted(o) && leagueClosedISO(o)>=LEAD_MONTH_FROM){
+      const cd=leagueClosedISO(o);
+      if(leadOrderSameMonth(leadPhones.get(_normPhone(o.phone)), iso, cd) && (!startISO||cd>=startISO) && (!endISO||cd<=endISO)) leadDone++;
+    } else if(isLead && isOrderCompleted(o)){
       const cd=(/^\d{4}-\d{2}-\d{2}/.test(String(o.happyCodeDate||''))?String(o.happyCodeDate).slice(0,10):'')||iso;
       if((!startISO||cd>=startISO) && (!endISO||cd<=endISO)) leadDone++;
     }
@@ -6259,7 +6344,7 @@ function leagueClosedISO(o){
 }
 // Manual scores for one player, summed across the period.
 function leagueManualSum(scores, playerName, startISO, endISO){
-  const acc={reviews:0,followupMissed:0,timingPenalty:0,dressCode:0,teleConv:0,teleConvReview:0,targetAdj:0};
+  const acc={teleConv:0,teleConvReview:0}; LEAGUE_MANUAL_FIELDS.forEach(f=>acc[f.key]=0);
   (scores||[]).forEach(s=>{
     if(String(s.player||'').trim().toLowerCase()!==playerName.toLowerCase()) return;
     const d=String(s.date||'').slice(0,10);
@@ -6278,7 +6363,7 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
   // score never changes afterwards, whatever happens to the orders.
   const snap = win.idx ? leagueWeekSnap(league, win.startISO) : null;
   if (snap) return leagueWeekFromSnap(snap, league, teams, win, leadMap);
-  const PTS = leaguePts(league);                                  // effective (admin-adjustable) point weights
+  const PTS = leagueMonthPts(leaguePts(league), win.startISO);    // effective (admin-adjustable) point weights
   const monthlyTarget = Number(league&&league.monthlyTarget)||0;
   const weeklyTarget  = Number(league&&league.weeklyTarget)||0;   // whole-showroom weekly target (admin-set)
   const scores = (league&&league.scores)||[];
@@ -6339,7 +6424,7 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
   const built = teams.map(team=>{
     const players = team.players.map(pl=>{
       const auto = leagueAuto(orders, pl.match, win.startISO, win.endISO, leadMap[pl.match]);
-      // Leads that went Lost in this window (30-day rule) — one deduction each.
+      // Leads not converted in their month, charged in this window — one deduction each.
       auto.leadLost = ((leadMap[pl.match]&&leadMap[pl.match].lost)||[]).filter(x=>x>=win.startISO && x<=win.endISO).length;
       // Lead follow-ups missed (charged the day after the due date) in this window.
       auto.leadFollowMiss = ((leadMap[pl.match]&&leadMap[pl.match].fuMissed)||[]).filter(x=>x>=win.startISO && x<=win.endISO).length;
@@ -6353,16 +6438,12 @@ function computeWeek(orders, league, teams, win, leadMap, bill){
       const man  = leagueManualSum(scores, pl.name, win.startISO, win.endISO);
       const disc = discOf(pl.name);
       const pts = auto.orderCount*PTS.salesConv
-        + man.reviews*PTS.review
+        + leagueManualPts(man, PTS)                 // marks given by hand (reviews, uniforms, BTL activity, extra points …)
         + auto.happyCalls*PTS.happyCalling          // happy calling is automatic (orders with a Happy Code)
         + auto.leadConv*PTS.leadBooked              // per converted lead, on booking (order matched to a lead by phone)
-        + auto.leadDone*PTS.leadCompleted           // extra once that converted order is Complete (Installation Done)
-        + auto.leadLost*(-Math.abs(Number(PTS.leadLost)||0))   // lead not converted within 30 days → Lost
+        + auto.leadDone*PTS.leadCompleted           // extra once that order is closed (from 2027: only in the lead's own month)
+        + auto.leadLost*(-Math.abs(Number(PTS.leadLost)||0))   // lead not converted in its month
         + auto.leadFollowMiss*(-Math.abs(Number(PTS.leadFollowup)||0))   // lead follow-up not updated by its due date
-        + man.followupMissed*PTS.followupMissed
-        + man.timingPenalty*PTS.timingPenalty
-        + man.dressCode*PTS.dressCode
-        + man.targetAdj                             // admin's target bonus / penalty (signed, 1 pt each)
         + targetWeekPts(pl.name, trow)              // automatic weekly sales-target points (settled; week 5 re-checked)
         + disc.pts;                                 // automatic weekly order-discipline deductions (settled)
       return { ...pl, auto, man, pts, targetWeekPts: targetWeekPts(pl.name, trow), tgtRaw: targetRawSum(pl.name, trow), discRaw: discRawOf(pl.name), disc };
@@ -6450,14 +6531,12 @@ const LEAGUE_NEG_TYPES = [
   { key:'overdue',        label:'Overdue delivery' },
   { key:'pendingWon',     label:'Pending WON > 24 h' },
   { key:'misOpen',        label:'MIS committed, not closed' },
-  { key:'leadLost',       label:'Lead lost' },
-  { key:'leadFollowMiss', label:'Lead follow-up missed' },
-  { key:'followupMissed', label:'Missed follow-up (orders)' },
-  { key:'timingPenalty',  label:'Timing' },
-  { key:'dressCode',      label:'Dress code' },
+  { key:'leadLost',       label:'Lead not converted' },
+  { key:'leadFollowMiss', label:'Lead follow-up missed (auto)' },
+  ...LEAGUE_MANUAL_BAD.map(f=>({ key:f.key, label:f.label, manual:true })),
   { key:'targetCut',      label:'Target points deducted' },
 ];
-function leagueNegSummary(mstd, PTS){
+function leagueNegSummary(mstd, PTS0){
   const rows = [];
   mstd.monthStd.teams.forEach(team=>team.players.forEach(pl=>{
     const counts = {}; LEAGUE_NEG_TYPES.forEach(t=>counts[t.key]=0);
@@ -6465,12 +6544,11 @@ function leagueNegSummary(mstd, PTS){
     const weeks = mstd.weekResults.map(r=>{
       let p = null; r.std.teams.forEach(t=>t.players.forEach(x=>{ if(x.name===pl.name) p = x; }));
       if(!p) return 0;
+      const PTS = leagueMonthPts(PTS0, r.wk.startISO);
       const man = p.man||{}, auto = p.auto||{}, disc = p.disc||{};
       let pts = 0;
       const add = (key, n, each) => { n = Number(n)||0; const v = n*(Number(each)||0); if(n>0 && v<0){ counts[key] += n; pts += v; if(key==='dressCode') uniformPts += v; } };
-      add('followupMissed', man.followupMissed, PTS.followupMissed);
-      add('timingPenalty',  man.timingPenalty,  PTS.timingPenalty);
-      add('dressCode',      man.dressCode,      PTS.dressCode);
+      LEAGUE_MANUAL_BAD.forEach(f=>add(f.key, man[f.key], PTS[f.ptsKey]));
       add('leadLost',       auto.leadLost,       -Math.abs(Number(PTS.leadLost)||0));
       add('leadFollowMiss', auto.leadFollowMiss, -Math.abs(Number(PTS.leadFollowup)||0));
       if(Number(disc.pts)<0){ DISCIPLINE_RULES.forEach(x=>counts[x.key]+=Number(disc[x.key])||0); pts += Number(disc.pts); }
@@ -6485,33 +6563,56 @@ function leagueNegSummary(mstd, PTS){
 // Every line behind a player's points in one league week: count × points for each
 // scoring item, the target award and each deduction. The lines always add up to
 // p.pts — if a closed week was scored with other point weights than today's, the
-// difference is shown as its own line.
-function leaguePtsLines(p, PTS, negOn, decided){
+// difference is shown as its own line. `key` is the scoreboard column of a line (see
+// LEAGUE_COLS); `PTS` are the weights of that week (leagueMonthPts).
+function leaguePtsLines(p, PTS, negOn, decided, ws){
   const auto = p.auto||{}, man = p.man||{}, disc = p.disc||{}, out = [];
   const neg = k => -Math.abs(Number(PTS[k])||0), r1 = v => Math.round(v*100)/100;
-  const add = (label, n, each) => { n = Number(n)||0; each = Number(each)||0; if(n) out.push({ label, calc:n+' × '+(each<0?'−'+Math.abs(each):each), pts:r1(n*each) }); };
-  add('Sales conversion (orders booked)', auto.orderCount, PTS.salesConv);
-  add('Reviews', man.reviews, PTS.review);
-  add('Happy calling', auto.happyCalls, PTS.happyCalling);
-  add('Lead conversion — booked', auto.leadConv, PTS.leadBooked);
-  add('Lead conversion — installed (extra)', auto.leadDone, PTS.leadCompleted);
+  const add = (key, label, n, each) => { n = Number(n)||0; each = Number(each)||0; if(n) out.push({ key, label, calc:n+' × '+(each<0?'−'+Math.abs(each):each), pts:r1(n*each) }); };
+  add('orders', 'Sales conversion (orders booked)', auto.orderCount, PTS.salesConv);
+  add('happy', 'Happy calling', auto.happyCalls, PTS.happyCalling);
+  add('leadConv', 'Lead converted (order booked)', auto.leadConv, PTS.leadBooked);
+  add('leadConv', String(ws||'')>=LEAD_MONTH_FROM ? 'Order closed in the lead\'s own month (makes it '+(PTS.leadCompleted+PTS.leadBooked)+' in total)' : 'Lead conversion — installed (extra)', auto.leadDone, PTS.leadCompleted);
   const tg = auto.tgt, tp = Number(p.targetWeekPts)||0;
-  if(tg && Number(tg.target)>0) out.push({ label: tg.monthly ? 'Monthly target' : 'Weekly target',
+  if(tg && Number(tg.target)>0) out.push({ key:'target', label: tg.monthly ? 'Monthly target' : 'Weekly target',
     calc: _fmtAmt(tg.achieved)+' of '+_fmtAmt(tg.target)+' · '+Math.floor(tg.achieved/tg.target*1000)/10+'%'+(tp ? '' : tg.met ? (decided ? ' · met, no points applied' : ' · met, added when the week closes') : ' · not met'), pts:tp });
-  else if(tp) out.push({ label:'Target achieved', calc:'', pts:tp });
-  if(Number(man.targetAdj)) out.push({ label:'Extra points by admin', calc:'', pts:Number(man.targetAdj) });
-  add('Missed follow-ups (orders)', man.followupMissed, PTS.followupMissed);
-  add('Timing', man.timingPenalty, PTS.timingPenalty);
-  add('Uniform / dress code', man.dressCode, PTS.dressCode);
-  add('Leads lost', auto.leadLost, neg('leadLost'));
-  add('Lead follow-ups missed', auto.leadFollowMiss, neg('leadFollowup'));
+  else if(tp) out.push({ key:'target', label:'Target achieved', calc:'', pts:tp });
+  LEAGUE_MANUAL_FIELDS.forEach(f=>{
+    if(!f.signed) add(f.key, f.label, man[f.key], PTS[f.ptsKey]);
+    else if(Number(man[f.key])) out.push({ key:f.key, label:'Extra points by admin', calc:'', pts:Number(man[f.key]) });
+  });
+  add('leadLost', 'Leads not converted', auto.leadLost, neg('leadLost'));
+  add('leadFollowMiss', 'Lead follow-ups missed (auto)', auto.leadFollowMiss, neg('leadFollowup'));
   DISCIPLINE_RULES.forEach(x=>{ const n = Number(disc[x.key])||0; if(!n) return;
-    if(!negOn && !Number(disc.pts)) out.push({ label:x.label, calc:n+' · minus points off this week', pts:0 });
-    else add(x.label, n, neg(x.ptsKey)); });
+    if(!negOn && !Number(disc.pts)) out.push({ key:x.key, label:x.label, calc:n+' · minus points off this week', pts:0 });
+    else add(x.key, x.label, n, neg(x.ptsKey)); });
   const diff = r1((Number(p.pts)||0) - out.reduce((s,l)=>s+l.pts,0));
-  if(diff) out.push({ label:'Adjustment (point values when the week was closed)', calc:'', pts:diff });
-  if(!out.length) out.push({ label:'No points this week', calc:'', pts:0 });
+  if(diff) out.push({ key:'adjust', label:'Adjustment (point values when the week was closed)', calc:'', pts:diff });
+  if(!out.length) out.push({ key:'', label:'No points this week', calc:'', pts:0 });
   return out;
+}
+// The columns of the scoreboard, in order. The `base` ones always show; any other
+// appears by itself as soon as somebody in either team has points in it.
+const LEAGUE_COLS = [
+  { key:'orders',   short:'Orders',      base:true },
+  { key:'happy',    short:'Happy calls', base:true },
+  { key:'leadConv', short:'Lead conv.',  base:true },
+  { key:'target',   short:'Target',      base:true },
+  ...LEAGUE_MANUAL_FIELDS.filter(f=>f.tone!=='bad').map(f=>({ key:f.key, short:f.short, base:f.key==='reviews' })),
+  { key:'leadLost',       short:'Leads not conv.' },
+  { key:'leadFollowMiss', short:'Lead F/U missed (auto)' },
+  ...DISCIPLINE_RULES.map(x=>({ key:x.key, short:x.short })),
+  ...LEAGUE_MANUAL_BAD.map(f=>({ key:f.key, short:f.short })),
+  { key:'adjust',   short:'Adjust.' },
+];
+// { cols, linesOf(name) } for the two teams of one week.
+function leagueGrid(teams, PTS, negOn, decided, ws){
+  const lines = {}, used = {};
+  teams.forEach(t=>t.players.forEach(p=>{
+    lines[p.name] = leaguePtsLines(p, PTS, negOn, decided, ws);
+    lines[p.name].forEach(l=>{ if(l.pts) used[l.key] = true; });
+  }));
+  return { cols: LEAGUE_COLS.filter(c=>c.base || used[c.key]), linesOf: n=>lines[n]||[] };
 }
 // The whole monthly season. Runs every weekly battle inside the month, tallies
 // how many weeks each team won, and crowns the month's champion (most weeks
@@ -6579,7 +6680,7 @@ function targetRowFor(people, pl){
 function computeSOM(players, people, W, bill, negOf){
   const rows = players.map(p=>{
     const tr  = targetRowFor(people, p);
-    const neg = negOf ? (negOf[p.name]||0) : (Number(p.man.followupMissed)||0)+(Number(p.auto.leadFollowMiss)||0)+(Number(p.man.timingPenalty)||0)+(Number(p.man.dressCode)||0);
+    const neg = negOf ? (negOf[p.name]||0) : LEAGUE_MANUAL_BAD.reduce((s,f)=>s+(Number(p.man[f.key])||0),0)+(Number(p.auto.leadFollowMiss)||0);
     const pct = (tr && tr.target>0) ? leagueMonthBillOf(tr, bill, 31, 31)/tr.target*100 : null;
     return { name:p.name, team:p.team, captain:p.captain, tr, pts:{},
       raw:{ orders:p.auto.orderCount, sales:p.auto.basic, reviews:Number(p.man.reviews)||0, negatives:neg, target:pct } };
@@ -6928,13 +7029,17 @@ function LeagueAvatar({name, team, size=34, captain}) {
   );
 }
 
-// One team's cricket-style scorecard.
-function LeagueTeamCard({team, isLeader, decided, pts, negOn}) {
-  const [open,setOpen] = useState({});            // player name (or '_team') → calculation expanded; hidden until tapped
-  const flip = k => setOpen(m=>({ ...m, [k]:!m[k] }));
-  const sgn = v => (v>0?'+':v<0?'−':'')+Math.abs(v);
-  const convPts  = (pts&&pts.leadBooked!=null) ? pts.leadBooked : LEAGUE_PTS.leadBooked;
-  const convDone = (pts&&pts.leadCompleted!=null) ? pts.leadCompleted : LEAGUE_PTS.leadCompleted;
+// One team's scorecard: the total on top, then a grid with one column per category.
+function LeagueTeamCard({team, isLeader, decided, grid, onView}) {
+  const sgn = v => v ? (v>0?'+':'−')+Math.abs(v) : '–';
+  const tone = v => v>0?T.ok:v<0?T.bad:T.ink4;
+  const sumOf = (name,key) => Math.round(grid.linesOf(name).filter(l=>l.key===key).reduce((s,l)=>s+l.pts,0)*100)/100;
+  const soft = T.paper2||'#f7f7f8';
+  const th = {padding:'7px 6px',fontSize:9.5,fontWeight:800,lineHeight:1.2,color:T.ink4,textAlign:'center',verticalAlign:'bottom',background:soft,borderBottom:`1px solid ${T.line}`,borderRight:`1px solid ${T.line}`,minWidth:54,maxWidth:66};
+  const td = {padding:0,textAlign:'center',background:'#fff',borderBottom:`1px solid ${T.line}`,borderRight:`1px solid ${T.line}`,fontFamily:T.mono,fontSize:13,fontWeight:800};
+  const left  = {position:'sticky',left:0,zIndex:1,minWidth:104,maxWidth:130,textAlign:'left'};
+  const right = {position:'sticky',right:0,zIndex:1,minWidth:50,borderLeft:`1px solid ${T.line}`,borderRight:'none'};
+  const btn = {width:'100%',minHeight:44,padding:'4px 6px',background:'none',border:'none',font:'inherit',color:'inherit',cursor:'pointer'};
   return (
     <div style={{borderRadius:14,overflow:'hidden',border:`1px solid ${T.line}`,background:'#fff',boxShadow:'0 2px 10px rgba(0,0,0,.05)'}}>
       {/* Header band with crest + total */}
@@ -6965,49 +7070,82 @@ function LeagueTeamCard({team, isLeader, decided, pts, negOn}) {
           </div>
         </div>
       </div>
-      {/* Batting-card style player rows */}
-      <div>
-        <div style={{display:'grid',gridTemplateColumns:'1.5fr repeat(4,1fr) auto',gap:4,padding:'7px 12px',fontSize:9,fontWeight:800,letterSpacing:.4,color:T.ink4,borderBottom:`1px solid ${T.line}`,textTransform:'uppercase'}}>
-          <span>Batter</span><span style={{textAlign:'center'}}>Ord</span><span style={{textAlign:'center'}} title="Happy calling — orders with a Happy Code (auto)">Hpy</span><span style={{textAlign:'center'}}>Rev</span><span style={{textAlign:'center'}} title={"Lead conversions — orders matched to a lead you added (auto, +"+convPts+" each on booking, +"+convDone+" more once Complete)"}>Conv</span><span style={{textAlign:'right'}}>Pts</span>
-        </div>
-        {team.players.map((p,i)=>(
-          <div key={p.name} style={{borderBottom:i<team.players.length-1?`1px solid ${T.line}`:'none'}}>
-          <div role="button" aria-expanded={!!open[p.name]} title="Tap to see how the points are calculated" onClick={()=>flip(p.name)} style={{display:'grid',gridTemplateColumns:'1.5fr repeat(4,1fr) auto',gap:4,padding:'9px 12px',alignItems:'center',cursor:'pointer'}}>
-            <div style={{display:'flex',alignItems:'center',gap:8,minWidth:0}}>
-              <LeagueAvatar name={p.name} team={team} size={30} captain={p.captain}/>
-              <div style={{minWidth:0}}>
-                <div style={{fontSize:12,fontWeight:800,color:T.ink,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{p.name}</div>
-                <div style={{fontSize:9.5,color:T.ink4,fontFamily:T.mono}}>{_fmtAmt(p.auto.basic)}{p.captain?' · capt':''}{p.disc&&p.disc.pts<0?<span style={{color:T.bad,fontWeight:800}} title="Order deductions (overdue / Pending WON / MIS open)"> · {p.disc.pts} ord</span>:null}</div>
-                {p.auto.tgt&&<div title={p.auto.tgt.monthly?'Monthly bill-sales target vs month-to-date bill sales':'Individual weekly bill-sales target (monthly target ÷ 4) vs bill sales this week'} style={{fontSize:9.5,fontFamily:T.mono,fontWeight:700,color:p.auto.tgt.met?T.ok:T.ink4}}>{p.auto.tgt.monthly?'Month':'Wk'} {_fmtAmt(p.auto.tgt.achieved)}/{_fmtAmt(p.auto.tgt.target)} {p.auto.tgt.met?'✓':'·'}{p.auto.tgt.month?<span style={{color:p.auto.tgt.month.met?T.ok:T.ink4}}> · Month {_fmtAmt(p.auto.tgt.month.achieved)}/{_fmtAmt(p.auto.tgt.month.target)} {p.auto.tgt.month.met?'✓':'·'}</span>:null}</div>}
-              </div>
-            </div>
-            <span style={{textAlign:'center',fontFamily:T.mono,fontSize:12,fontWeight:700,color:T.ink2}}>{p.auto.orderCount}</span>
-            <span style={{textAlign:'center',fontFamily:T.mono,fontSize:12,fontWeight:700,color:T.ink2}}>{p.auto.happyCalls}</span>
-            <span style={{textAlign:'center',fontFamily:T.mono,fontSize:12,fontWeight:700,color:T.ink2}}>{p.man.reviews}</span>
-            <span style={{textAlign:'center',fontFamily:T.mono,fontSize:12,fontWeight:800,color:p.auto.leadConv>0?T.green:T.ink2}} title={(p.auto.leadConv>0||p.auto.leadDone>0)?('+'+(p.auto.leadConv*convPts+p.auto.leadDone*convDone)+' pts from lead conversions ('+p.auto.leadDone+' installed)'):''}>{p.auto.leadConv}{p.auto.leadLost>0&&<span title={p.auto.leadLost+' lead'+(p.auto.leadLost===1?'':'s')+' Lost (not converted in 30 days) · '+(p.auto.leadLost*(-Math.abs(Number(pts&&pts.leadLost!=null?pts.leadLost:LEAGUE_PTS.leadLost)||0)))+' pts'} style={{display:'block',fontSize:9,fontWeight:800,color:T.bad}}>−{p.auto.leadLost}L</span>}{p.auto.leadFollowMiss>0&&<span title={p.auto.leadFollowMiss+' lead follow-up'+(p.auto.leadFollowMiss===1?'':'s')+' missed · '+(p.auto.leadFollowMiss*(-Math.abs(Number(pts&&pts.leadFollowup!=null?pts.leadFollowup:LEAGUE_PTS.leadFollowup)||0)))+' pts'} style={{display:'block',fontSize:9,fontWeight:800,color:T.bad}}>−{p.auto.leadFollowMiss}F</span>}</span>
-            <span style={{textAlign:'right',fontFamily:T.mono,fontSize:14,fontWeight:900,color:team.accent}}>{p.pts}<span style={{display:'block',fontSize:9,lineHeight:1.2,color:T.ink4}}>{open[p.name]?'▲':'▼'}</span></span>
+      {/* One row per player, one column per category */}
+      <div style={{overflowX:'auto',WebkitOverflowScrolling:'touch'}}>
+        <table style={{width:'100%',borderCollapse:'separate',borderSpacing:0}}>
+          <thead><tr>
+            <th style={{...th,...left,background:soft}}>Player</th>
+            {grid.cols.map(c=><th key={c.key} style={th}>{c.short}</th>)}
+            <th style={{...th,...right}}>Total</th>
+          </tr></thead>
+          <tbody>
+            {team.players.map(p=>{ const tg=p.auto.tgt; return (
+              <tr key={p.name}>
+                <td style={{...td,...left,fontFamily:'inherit'}}>
+                  <button onClick={()=>onView(team,p,null)} title="See all the points" style={{...btn,display:'flex',alignItems:'center',gap:7,textAlign:'left'}}>
+                    <LeagueAvatar name={p.name} team={team} size={26} captain={p.captain}/>
+                    <span style={{fontSize:11.5,fontWeight:800,color:T.ink,overflow:'hidden',textOverflow:'ellipsis'}}>{p.name}</span>
+                  </button>
+                </td>
+                {grid.cols.map(c=>{ const v=sumOf(p.name,c.key); return (
+                  <td key={c.key} style={td}>
+                    <button onClick={()=>onView(team,p,c)} aria-label={p.name+', '+c.short+': '+v+' points'} style={{...btn,color:tone(v)}}>{sgn(v)}
+                      {c.key==='target'&&tg&&Number(tg.target)>0&&<span style={{display:'block',fontSize:9,fontWeight:700,color:tg.met?T.ok:T.ink4}}>{Math.floor(tg.achieved/tg.target*100)}%</span>}
+                    </button>
+                  </td>
+                ); })}
+                <td style={{...td,...right,fontSize:15,fontWeight:900,color:team.accent}}><button onClick={()=>onView(team,p,null)} aria-label={p.name+', total '+p.pts+' points'} style={btn}>{p.pts}</button></td>
+              </tr>
+            ); })}
+            <tr>
+              <td style={{...td,...left,background:soft,fontFamily:'inherit',fontSize:11,padding:'8px 6px',color:T.ink}}>Players</td>
+              {grid.cols.map(c=>{ const v=Math.round(team.players.reduce((s,p)=>s+sumOf(p.name,c.key),0)*100)/100; return <td key={c.key} style={{...td,background:soft,color:tone(v),fontSize:12}}>{sgn(v)}</td>; })}
+              <td style={{...td,...right,background:soft,color:team.accent,fontSize:14}}>{team.playerPts}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      {/* Sales-value % contribution line */}
+      <div style={{padding:'8px 12px',background:soft,fontSize:11,color:T.ink3}}>
+        <div style={{display:'flex',justifyContent:'space-between',fontWeight:700}}><span>+ Bill sales % (team)</span><span style={{fontFamily:T.mono,fontWeight:900,color:team.accent}}>+{team.salesPct}</span></div>
+        {team.weeklyTeamTarget>0&&<div style={{fontSize:10,color:T.ink4,marginTop:2}}>{_fmtAmt(team.teamTargetAch)} ÷ {_fmtAmt(team.weeklyTeamTarget)} ({team.targetMonthly?'entire monthly target':'weekly target'}) = {team.salesPct}%</div>}
+        <div style={{display:'flex',justifyContent:'space-between',fontWeight:900,color:T.ink,marginTop:4}}><span>Team total</span><span style={{fontFamily:T.mono}}>{team.total}</span></div>
+      </div>
+    </div>
+  );
+}
+// What is behind a mark on the scoreboard: the calculation, and the remarks of marks given by hand.
+function LeagueMarkModal({view, onClose}) {
+  const sgn = v => (v>0?'+':v<0?'−':'')+Math.abs(v);
+  useEffect(()=>{ const k=e=>{ if(e.key==='Escape') onClose(); }; window.addEventListener('keydown',k); return ()=>window.removeEventListener('keydown',k); },[]);
+  return (
+    <div onClick={onClose} style={{position:'fixed',inset:0,background:'rgba(0,0,0,.5)',zIndex:1000,display:'flex',alignItems:'center',justifyContent:'center',padding:16}}>
+      <div role="dialog" aria-modal="true" aria-label={view.name+' · '+view.title} onClick={e=>e.stopPropagation()} style={{background:'#fff',borderRadius:12,width:'100%',maxWidth:400,maxHeight:'80vh',overflowY:'auto',padding:16,boxSizing:'border-box'}}>
+        <div style={{display:'flex',alignItems:'flex-start',gap:10}}>
+          <div style={{flex:1,minWidth:0}}>
+            <div style={{fontSize:16,fontWeight:900,color:T.ink}}>{view.name} · {view.title}</div>
+            <div style={{fontSize:11.5,color:T.ink4,marginTop:2}}>{view.sub}</div>
           </div>
-          {open[p.name]&&(
-            <div style={{margin:'0 12px 9px',padding:'6px 9px',background:T.paper2||'#f7f7f8',borderRadius:7,fontSize:10,lineHeight:1.7}}>
-              {leaguePtsLines(p, pts||LEAGUE_PTS, negOn, decided).map((l,k)=>(
-                <div key={k} style={{display:'flex',gap:8,alignItems:'baseline'}}>
-                  <span style={{flex:1,minWidth:0,color:T.ink3}}>{l.label}{l.calc&&<span style={{fontFamily:T.mono,color:T.ink4}}> · {l.calc}</span>}</span>
-                  <span style={{fontFamily:T.mono,fontWeight:800,color:l.pts<0?T.bad:l.pts>0?T.ok:T.ink4}}>{sgn(l.pts)}</span>
-                </div>
-              ))}
-              <div style={{display:'flex',justifyContent:'space-between',borderTop:`1px solid ${T.line}`,marginTop:3,paddingTop:2,fontWeight:800,color:T.ink}}><span>Total</span><span style={{fontFamily:T.mono}}>{sgn(p.pts)}</span></div>
-            </div>
-          )}
-          </div>
-        ))}
-        {/* Sales-value % contribution line */}
-        <div role="button" aria-expanded={!!open._team} onClick={()=>flip('_team')} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'8px 12px',background:T.paper2||'#f7f7f8',fontSize:11,cursor:'pointer'}}>
-          <span style={{color:T.ink3,fontWeight:600}}>+ Bill sales % (team)</span>
-          <span style={{fontFamily:T.mono,fontWeight:900,color:team.accent}}>+{team.salesPct}<span style={{fontSize:9,color:T.ink4,marginLeft:4}}>{open._team?'▲':'▼'}</span></span>
+          <button onClick={onClose} style={{height:32,padding:'0 12px',borderRadius:7,border:`1px solid ${T.line}`,background:'#fff',color:T.ink2,fontSize:12,fontWeight:700,cursor:'pointer'}}>Close</button>
         </div>
-        {open._team&&<div style={{padding:'0 12px 9px',background:T.paper2||'#f7f7f8',fontSize:10,color:T.ink4,lineHeight:1.6}}>
-          {team.weeklyTeamTarget>0&&<div>{_fmtAmt(team.teamTargetAch)} ÷ {_fmtAmt(team.weeklyTeamTarget)} ({team.targetMonthly?'entire monthly target':'weekly target'}) = {team.salesPct}% → {team.salesPct} points</div>}
-          <div style={{fontWeight:800,color:T.ink2}}>Team total: players {team.playerPts} + bill sales {team.salesPct} = {team.total}</div>
+        <div style={{marginTop:10}}>
+          {view.lines.map((l,i)=>(
+            <div key={i} style={{display:'flex',gap:8,alignItems:'baseline',padding:'6px 0',borderTop:`1px solid ${T.line}`,fontSize:12.5}}>
+              <span style={{flex:1,minWidth:0,color:T.ink2}}>{l.label}{l.calc&&<span style={{color:T.ink4}}> · {l.calc}</span>}</span>
+              <span style={{fontFamily:T.mono,fontWeight:800,color:l.pts<0?T.bad:l.pts>0?T.ok:T.ink4}}>{sgn(l.pts)}</span>
+            </div>
+          ))}
+          {view.total!=null&&<div style={{display:'flex',justifyContent:'space-between',padding:'7px 0',borderTop:`1px solid ${T.ink4}`,fontSize:13,fontWeight:900,color:T.ink}}><span>Total</span><span style={{fontFamily:T.mono}}>{sgn(view.total)}</span></div>}
+          {!view.lines.length&&!(view.entries||[]).length&&<div style={{padding:'10px 0',fontSize:12.5,color:T.ink4}}>No marks here.</div>}
+        </div>
+        {(view.entries||[]).length>0&&<div style={{marginTop:10}}>
+          <div style={{fontSize:12,fontWeight:800,color:T.ink}}>Remarks</div>
+          {view.entries.map((e,i)=>(
+            <div key={i} style={{padding:'7px 0',borderBottom:`1px solid ${T.line}`}}>
+              <div style={{fontSize:11,color:T.ink4}}>{[prettyDate(e.date), e.cat, '× '+e.count, e.by&&'by '+e.by].filter(Boolean).join(' · ')}</div>
+              <div style={{fontSize:13,color:e.text?T.ink:T.ink4,lineHeight:1.45,whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{e.text||'No remarks were recorded for this mark.'}</div>
+            </div>
+          ))}
         </div>}
       </div>
     </div>
@@ -7089,6 +7227,15 @@ function LeagueScreen({ctx}) {
     setCloseBusy(false);
   }
   const [a,b]   = wstd.teams;
+  const grid    = leagueGrid(wstd.teams, leagueMonthPts(PTS, selWeek.startISO), leagueNegOn(league, selWeek.startISO), decided, selWeek.startISO);
+  // What is behind a tapped mark: its calculation and, for marks given by hand, the remarks.
+  const [markView,setMarkView] = useState(null);
+  const marksOf = (name, key, from, to) => LEAGUE_MANUAL_FIELDS.some(f=>f.key===key) ? leagueMarkEntries(league&&league.scores, name, key, from, to) : null;
+  const viewCell = (team, p, col) => setMarkView({ team, name:p.name, title:col?((LEAGUE_MANUAL_FIELDS.find(f=>f.key===col.key)||{}).label||col.short):'All points', sub:selWeek.label+' · '+selWeek.range,
+    lines: grid.linesOf(p.name).filter(l=>!col||l.key===col.key), total: col?null:p.pts,
+    entries: col ? marksOf(p.name, col.key, selWeek.startISO, selWeek.endISO)
+      : LEAGUE_MANUAL_FIELDS.reduce((acc,f)=>acc.concat(marksOf(p.name, f.key, selWeek.startISO, selWeek.endISO).map(e=>({...e,cat:f.label}))),[]) });
+  const viewMonthMark = (r, t) => setMarkView({ team:r.team, name:r.name, title:t.label, sub:mo.label, lines:[], total:null, entries:marksOf(r.name, t.key, mo.startISO, mo.endISO) });
   const [wa,wb] = mstd.wins;                        // weeks-won tally (per team)
 
   // ── Salesman of the Month (points-based; the calculation is admin only) ──
@@ -7210,7 +7357,7 @@ function LeagueScreen({ctx}) {
         if(m.weeks.every(w=>ws0[w.startISO])){
           const cap=computeWeek(orders, league, teamsM, { year:m.year, month:m.month, startISO:m.startISO, endISO:m.endISO, days:m.dim }, leadMap, billM);
           const players={}; cap.teams.forEach(t=>t.players.forEach(p=>{ players[p.name]={ completed:p.auto.completed||0, billTarget:p.auto.billTarget||0, bill:p.auto.bill||0 }; }));
-          outM[m.monthKey]={ v:leagueRules2(m.monthKey)?3:1, players, target:monthAspiredTarget(d), storeTarget:monthStoreTarget(d), achieved: monthBillTotal(d) };
+          outM[m.monthKey]={ v:m.startISO>=LEAD_MONTH_FROM?4:leagueRules2(m.monthKey)?3:1, players, target:monthAspiredTarget(d), storeTarget:monthStoreTarget(d), achieved: monthBillTotal(d) };
         }
       }
       if(pendingW.length) break;                 // freeze later months after these are stored
@@ -7353,7 +7500,7 @@ function LeagueScreen({ctx}) {
       if(Number(msn.storeTarget)>0){ storeTarget = Number(msn.storeTarget); target = Number(msn.target)||0; }
       else if(msn.target!=null && !(storeTarget>0)) target = Number(msn.target)||0;
     }
-    const manNeg = p => (Number(p.man.followupMissed)||0)+(Number(p.auto.leadFollowMiss)||0)+(Number(p.man.timingPenalty)||0)+(Number(p.man.dressCode)||0);
+    const manNeg = p => LEAGUE_MANUAL_BAD.reduce((s2,f)=>s2+(Number(p.man[f.key])||0),0)+(Number(p.auto.leadFollowMiss)||0);
     const ordNeg = p => DISCIPLINE_RULES.reduce((s2,x)=>s2+(Number(p.disc[x.key])||0),0);
     const negOf = {}, updNegOf = {}, rules2 = leagueRules2(mo.monthKey);
     if(rules2) leagueNegSummary(mstd, PTS).forEach(r=>{ negOf[r.name]=Math.abs(r.pts); updNegOf[r.name]=Math.abs(r.pts-r.uniformPts); });
@@ -7463,32 +7610,43 @@ function LeagueScreen({ctx}) {
     return ((league&&league.scores)||[]).find(s=>String(s.date||'').slice(0,10)===date && String(s.player||'').trim().toLowerCase()===player.toLowerCase()) || {};
   }
   const [draftRows,setDraftRows] = useState({});   // keyed by player → field values while editing
+  const [openPlayer,setOpenPlayer] = useState(''); // whose marks are unfolded
+  const dirty = React.useRef({ date:'', names:{} });   // players with unsaved marks: a reload must not wipe them
   useEffect(()=>{
     // Re-seed the draft inputs whenever the edit date (or loaded scores) change.
     const seed={};
     teams.forEach(t=>t.players.forEach(p=>{
       const e=entryFor(editDate,p.name); const row={};
       LEAGUE_MANUAL_FIELDS.forEach(f=>row[f.key]=String(Number(e[f.key])||0));
+      row.remarks={}; LEAGUE_MANUAL_FIELDS.forEach(f=>row.remarks[f.key]=String(((e.remarks||{})[f.key]||{}).t||''));
       seed[p.name]=row;
     }));
-    setDraftRows(seed);
+    if(dirty.current.date!==editDate) dirty.current={ date:editDate, names:{} };
+    const keep={ ...dirty.current.names };
+    setDraftRows(prev=>{ Object.keys(seed).forEach(n=>{ if(keep[n] && prev[n]) seed[n]=prev[n]; }); return seed; });
   },[editDate,league&&league.scores,mo.monthKey]);
   const [savingPlayer,setSavingPlayer]=useState('');
   async function savePlayerRow(team,pl){
     // A frozen (closed) week's score never changes — no manual entries for its dates.
     if(leagueWeekSnap(league, _leagueWeekStartOf(editDate))){ ctx.showToast&&ctx.showToast('That league week is closed — its score is frozen and can no longer be changed.','bad'); return; }
+    const row=draftRows[pl.name]||{}, was=entryFor(editDate,pl.name), rem=row.remarks||{};
+    // Remarks first: every mark that is new or changed must say what it is for.
+    const missing=LEAGUE_MANUAL_FIELDS.filter(f=>{ const n=Number(row[f.key])||0; return n && !String(rem[f.key]||'').trim() && (n!==(Number(was[f.key])||0) || ((was.remarks||{})[f.key]||{}).t); });
+    if(missing.length){ ctx.showToast&&ctx.showToast('Write remarks for: '+missing.map(f=>f.label).join(', '),'bad'); return; }
     setSavingPlayer(pl.name);
-    const row=draftRows[pl.name]||{};
     const payload={ date:editDate, player:pl.name, team:team.name, notes:'' };
-    LEAGUE_MANUAL_FIELDS.forEach(f=>payload[f.key]=Number(row[f.key])||0);
-    await doSaveLeagueScore(payload);
+    LEAGUE_MANUAL_FIELDS.forEach(f=>{ payload[f.key]=Number(row[f.key])||0; });
+    payload.remarks={}; LEAGUE_MANUAL_FIELDS.forEach(f=>{ if(payload[f.key]) payload.remarks[f.key]=String(rem[f.key]||'').trim(); });
+    delete dirty.current.names[pl.name];
+    const ok = await doSaveLeagueScore(payload);
+    if(!ok) dirty.current.names[pl.name]=true;
     setSavingPlayer('');
   }
-  function setDraft(player,key,val){ setDraftRows(p=>({...p,[player]:{...(p[player]||{}),[key]:val}})); }
+  function setRemark(player,key,val){ dirty.current.names[player]=true; setDraftRows(p=>{ const o=p[player]||{}; return {...p,[player]:{...o,remarks:{...(o.remarks||{}),[key]:val}}}; }); }
   // Counter step: +1 / −1 a manual criterion, clamped at 0 (never negative counts).
-  function setDraftDelta(player,key,delta){ const signed=LEAGUE_MANUAL_FIELDS.some(f=>f.key===key&&f.signed); setDraftRows(p=>{ const cur=Number((p[player]||{})[key])||0; const next=signed?cur+delta:Math.max(0,cur+delta); return {...p,[player]:{...(p[player]||{}),[key]:String(next)}}; }); }
+  function setDraftDelta(player,key,delta){ dirty.current.names[player]=true; const signed=LEAGUE_MANUAL_FIELDS.some(f=>f.key===key&&f.signed); setDraftRows(p=>{ const cur=Number((p[player]||{})[key])||0; const next=signed?cur+delta:Math.max(0,cur+delta); return {...p,[player]:{...(p[player]||{}),[key]:String(next)}}; }); }
   // Live points from the current (unsaved) draft, so the admin sees the tally build.
-  function draftManualPts(player){ const dr=draftRows[player]||{}; return (Number(dr.reviews)||0)*PTS.review + (Number(dr.followupMissed)||0)*PTS.followupMissed + (Number(dr.timingPenalty)||0)*PTS.timingPenalty + (Number(dr.dressCode)||0)*PTS.dressCode + (Number(dr.targetAdj)||0); }
+  function draftManualPts(player){ return leagueManualPts(draftRows[player], PTS); }
   // Target helper for the score entry: the player's monthly target split into the
   // 7-day block (1–7, 8–14, …) that holds the score date, plus what they booked
   // in that block — so the admin can decide the ± target points.
@@ -7772,10 +7930,12 @@ function LeagueScreen({ctx}) {
 
         {/* Two team scorecards for the selected week */}
         <div style={{padding:'8px 16px',display:'flex',flexDirection:'column',gap:12}}>
-          <LeagueTeamCard team={a} isLeader={wstd.leader===a} decided={decided} pts={PTS} negOn={negOn}/>
+          <LeagueTeamCard team={a} isLeader={wstd.leader===a} decided={decided} grid={grid} onView={viewCell}/>
           <div style={{textAlign:'center',fontSize:13,fontWeight:900,color:T.ink4,letterSpacing:2}}>— VS —</div>
-          <LeagueTeamCard team={b} isLeader={wstd.leader===b} decided={decided} pts={PTS} negOn={negOn}/>
+          <LeagueTeamCard team={b} isLeader={wstd.leader===b} decided={decided} grid={grid} onView={viewCell}/>
+          <div style={{fontSize:10.5,color:T.ink4,lineHeight:1.45}}>Tap any mark to see how it was worked out and its remarks. Tap a name for all the points. Swipe the table sideways for more categories.</div>
         </div>
+        {markView&&<LeagueMarkModal view={markView} onClose={()=>setMarkView(null)}/>}
 
         {/* Bill sales — fetched from the Monthly Target section; refresh on demand */}
         <div style={{padding:'4px 16px 0'}}>
@@ -8097,7 +8257,7 @@ function LeagueScreen({ctx}) {
                             <td style={{padding:'7px 6px 2px',textAlign:'right',fontFamily:T.mono,fontWeight:900,color:r.pts<0?T.bad:T.ok}}>{r.pts}</td>
                           </tr>
                           <tr><td colSpan={mo.weeks.length+3} style={{padding:'0 6px 7px',fontSize:10,lineHeight:1.5,color:r.marks?T.ink3:T.ok}}>
-                            {r.marks?LEAGUE_NEG_TYPES.filter(t=>r.counts[t.key]>0).map(t=>t.label+' × '+r.counts[t.key]).join(' · '):'No negative marks'}
+                            {r.marks?LEAGUE_NEG_TYPES.filter(t=>r.counts[t.key]>0).map((t,i)=><React.Fragment key={t.key}>{i?' · ':''}{t.manual?<button onClick={()=>viewMonthMark(r,t)} title="See the remarks" style={{background:'none',border:'none',padding:'3px 0',font:'inherit',fontWeight:700,color:T.bad,textDecoration:'underline',cursor:'pointer'}}>{t.label} × {r.counts[t.key]}</button>:t.label+' × '+r.counts[t.key]}</React.Fragment>):'No negative marks'}
                           </td></tr>
                         </React.Fragment>
                       ))}
@@ -8193,18 +8353,20 @@ function LeagueScreen({ctx}) {
                 ['Each sales conversion',_ptsTxt(PTS.salesConv)+' (auto from orders, excl. B2B)'],
                 ['Each review',_ptsTxt(PTS.review)],
                 ['Bill sales %','team score = % of the weekly target (week 5: the entire monthly target) achieved on BILL SALES (taxable value invoiced, from the Monthly Target section) — not on the order-booking amount. A bill counts once its order is Complete (Installation Done) or Delivered / Partial Delivery — such an order does not have to be marked Installation Done first. Bills of B2B and Free Stock orders are never counted. An invoice with no SO No on it also counts; but if the invoice has an SO No and the order in the app is missing it, the bill does not count until the order\'s SO No is filled in. Orders at "Delivery at Godown" are not counted unless the admin switches them on (100% → 100 pts)'],
-                ['Negative points',_ptsTxt(PTS.followupMissed)+' missed follow-ups, '+_ptsTxt(PTS.timingPenalty)+' timings, '+_ptsTxt(PTS.dressCode)+' dress code / presentation'],
+                ['Positive marks (manual)',LEAGUE_MANUAL_FIELDS.filter(f=>f.tone==='good'&&f.key!=='reviews').map(f=>f.label+' '+_ptsTxt(PTS[f.ptsKey])).join(', ')],
+                ['Negative marks (manual)',LEAGUE_MANUAL_BAD.map(f=>f.label+' '+_ptsTxt(PTS[f.ptsKey])).join(', ')],
+                ['Remarks','every mark given by hand must have remarks. Tap the mark on the scoreboard to read them. A category gets its own column once somebody has points in it'],
                 ['Happy calling',_ptsTxt(PTS.happyCalling)+' per order with a Happy Code (auto)'],
-                ['Lead converted',_ptsTxt(PTS.leadBooked)+' when a lead you added books an order on a LATER day (auto, matched by phone), plus '+_ptsTxt(PTS.leadCompleted)+' more once that order is marked Complete (Installation Done) — credited in the week it is completed. Lead added and sold on the same day → no points'],
-                ['Lead not converted in 30 days (auto)','every lead must be converted within 30 days of being added. If not, it turns LOST. For leads added from 1 Dec 2026 onwards, '+_ptsTxt(-Math.abs(PTS.leadLost))+' is deducted from that salesperson on the day it goes Lost (counted in that league week). Leads added before 1 Dec are marked Lost with no deduction (e.g. added 10 Nov, Lost 11 Dec → no points). The salesperson can reset a Lost lead from the Leads screen — its 30-day clock starts again (and it can be Lost again). A lead left Lost for more than 7 days stays Lost'],
-                ['Lead follow-ups (auto)','every lead added from 28 Dec 2026 gets 4 follow-up dates: within 3 days of adding it, then within 7, 10 and 10 days of the previous follow-up. From 1 Jan 2027 each follow-up not updated by its date → '+_ptsTxt(-Math.abs(PTS.leadFollowup))+', on the day after the due date. A lead with any missed follow-up earns no conversion points, even if it converts. If the customer books before a follow-up date, that follow-up is not needed'],
+                ['Lead converted (auto)',_ptsTxt(PTS.leadConvBook)+' when a lead you added books an order on a later day (matched by phone). If that order is also closed (Installation Done, or Delivered for 4S orders) in the month the lead was added, the lead is worth '+_ptsTxt(PTS.leadConvSame)+' in total instead. Any missed follow-up on the lead → no conversion points at all. Lead added and sold on the same day → no points'],
+                ['Lead not converted in its month (auto)','every lead must be converted in the month it was added. If not, '+_ptsTxt(-Math.abs(PTS.leadNotConv))+', charged on the last day of that month (taken off again if it books that day), and the lead turns Lost. An order booked later still earns '+_ptsTxt(PTS.leadConvBook)+'. Older leads that were still open on 1 Jan 2027 are counted as added on 1 Jan. Leads already Lost by then cost nothing. A Lost lead can be reset within 7 days: it is then counted from the reset date, under the same rule'],
+                ['Lead follow-ups (auto)','every lead gets 4 follow-up dates: within 3 days of adding it, then within 7, 10 and 10 days of the previous follow-up. Each one not updated by its date → '+_ptsTxt(-Math.abs(PTS.leadFuMiss))+', on the day after the due date, and that lead earns no conversion points. Older leads counted from 1 Jan 2027 get their dates from that day. If the customer books before a follow-up date, that follow-up is not needed'],
                 ['Weekly bill sales target (auto)','weeks 1–4: your weekly target = your monthly bill-sales target ÷ 4; achieve it within that week (only bill sales generated in that week, orders Installation Done, Delivered or Partial Delivery — every week starts again from 0) → '+_ptsTxt(Math.abs(PTS.targetWeek))+'. Week 5 (29th → month end) only: '+_ptsTxt(Math.abs(PTS.targetWeek))+' if your total bill sales for the entire month reach 100% of your monthly target, else no points (a 28-day month has no week 5). Not achieved → 0 — no minus marking. Settled on the last day of each week. No monthly target set → no points'],
                 ['Team bill sales target','team weekly target = the sum of its players\' monthly targets ÷ 4, measured only on the bill sales generated in the live week (invoice dated in that week, order Complete or Delivered / Partial Delivery) — previous weeks\' bills are never added. Week 5 (29th → month end) has no weekly target: the team is scored on its ENTIRE monthly target against the bills invoiced in that month (from December 2026)'],
                 ['Target ± points (manual)','the admin can also add or deduct extra points'],
                 ['Overdue delivery (auto)',_ptsTxt(-Math.abs(PTS.overdueDelivery))+' per order whose delivery date has passed and is not yet Scheduled / Delivered / Installation Done'],
                 ['Pending WON (auto)',_ptsTxt(-Math.abs(PTS.pendingWon))+' per order still without its WON / SO No more than 24 hours after booking'],
                 ['MIS committed, not closed (auto)',_ptsTxt(-Math.abs(PTS.misOpen))+' per order committed in MIS (from its commit date) that is not delivered or not fully paid. Orders marked "Marriage booking" on the order form are never charged'],
-                ['Revising minus points','the admin can revise the weekly target points and order deductions of any week — locked weeks included — to correct a marking. Missed follow-up / timing / dress-code marks are corrected from "Update scores" by picking that date'],
+                ['Revising minus points','the admin can revise the weekly target points and order deductions of any week — locked weeks included — to correct a marking. Marks given by hand are corrected from "Update scores" by picking that date, until the week is closed'],
                 ['Order deductions repeat weekly','checked on the last day of every week (7th, 14th, 21st, 28th & month end) from 1 Nov 2026 and charged to the order\'s salesperson — again every week until the order\'s status is updated'],
                 ['Most correct order updates','the player (min. 10 orders booked) with the fewest negative points in the month, every category counted except uniform / dress code (from December 2026)'],
                 ['Salesman of the Month','decided on points — see "How the Salesman of the Month is decided" below'],
@@ -8337,7 +8499,7 @@ function LeagueScreen({ctx}) {
                     <button onClick={()=>{const s={};LEAGUE_PTS_EDITABLE.forEach(f=>s[f.key]=String(LEAGUE_PTS[f.key]));setPtsDraft(s);}} title="Fill inputs with the default values (still needs Save)" style={{flexShrink:0,height:34,padding:'0 12px',borderRadius:6,background:'#fff',color:T.ink3,border:`1px solid ${T.line}`,fontSize:12,fontWeight:700,cursor:'pointer'}}>Defaults</button>
                   </div>
                 </div>
-                <div style={{fontSize:11,color:T.ink4,background:T.paper2||'#f7f7f8',borderRadius:6,padding:'7px 10px',marginBottom:12}}>Team targets are taken from each player's monthly target in OPS (team weekly target = sum ÷ 4); the two fields here are used only when OPS has no individual targets. Both targets are the <b>whole-showroom</b> <b>bill sales</b> value (taxable value invoiced — from the Monthly Target section, not the order-booking amount) and are split equally between the two teams. Bills count only once the order is Complete (Installation Done). To correct missed follow-up / timing / dress-code marks of a past week, pick that date below. A <b>weekly target</b>, if set, is used for the weekly battle's sales-value % (it wins over the monthly target — set it each week from last week's performance); leave it blank/clear to auto-derive from the monthly target. Orders &amp; sales value are pulled automatically (B2B orders are excluded). Fill the daily manual criteria below — pick the date, fill each player, Save. The board updates instantly.</div>
+                <div style={{fontSize:11,color:T.ink4,background:T.paper2||'#f7f7f8',borderRadius:6,padding:'7px 10px',marginBottom:12}}>Team targets are taken from each player's monthly target in OPS (team weekly target = sum ÷ 4); the two fields here are used only when OPS has no individual targets. Both targets are the <b>whole-showroom</b> <b>bill sales</b> value (taxable value invoiced — from the Monthly Target section, not the order-booking amount) and are split equally between the two teams. Bills count only once the order is Complete (Installation Done). To correct marks given by hand, pick their date below (weeks that are closed can't be changed). A <b>weekly target</b>, if set, is used for the weekly battle's sales-value % (it wins over the monthly target — set it each week from last week's performance); leave it blank/clear to auto-derive from the monthly target. Orders &amp; sales value are pulled automatically (B2B orders are excluded). Fill the daily manual criteria below — pick the date, tap a player, give the marks with remarks, Save. The board updates instantly.</div>
                 {/* Date */}
                 <label style={{fontSize:10,fontWeight:700,color:T.ink4,letterSpacing:.5}}>SCORE DATE</label>
                 <input type="date" value={editDate} max={_todayISO()} onChange={e=>setEditDate(e.target.value)} style={{...inputStyle,textAlign:'left',padding:'0 8px',marginTop:4,marginBottom:12}}/>
@@ -8349,24 +8511,25 @@ function LeagueScreen({ctx}) {
                       const dpts=draftManualPts(pl.name);
                       return (
                       <div key={pl.name} style={{border:`1px solid ${T.line}`,borderRadius:8,padding:'10px 10px 12px',marginBottom:8}}>
-                        <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:10}}>
+                        <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:openPlayer===pl.name?10:0}}>
                           <LeagueAvatar name={pl.name} team={team} size={26} captain={pl.captain}/>
-                          <div style={{fontSize:13,fontWeight:800,color:T.ink,flex:1}}>{pl.name}</div>
+                          <button onClick={()=>setOpenPlayer(n=>n===pl.name?'':pl.name)} aria-expanded={openPlayer===pl.name} style={{fontSize:13,fontWeight:800,color:T.ink,flex:1,textAlign:'left',background:'none',border:'none',padding:'6px 0',cursor:'pointer'}}>{pl.name} <span style={{fontSize:10,color:T.ink4}}>{openPlayer===pl.name?'▲':'▼ give marks'}</span></button>
                           <span title="Manual points from the current entry" style={{fontSize:11,fontWeight:900,fontFamily:T.mono,color:dpts<0?T.bad:(dpts>0?T.green:T.ink4),background:T.paper2||'#f7f7f8',borderRadius:99,padding:'3px 9px'}}>{dpts>0?'+':''}{dpts} pt</span>
                           <button onClick={()=>savePlayerRow(team,pl)} disabled={savingPlayer===pl.name} style={{height:28,padding:'0 12px',borderRadius:6,background:team.accent,color:'#fff',border:'none',fontSize:11,fontWeight:800,cursor:'pointer',opacity:savingPlayer===pl.name?.6:1}}>{savingPlayer===pl.name?'…':'Save'}</button>
                         </div>
                         {/* Target helper — weekly share of the monthly target (admin) */}
-                        {isAdmin&&(()=>{ const h=targetHint(pl); if(!h) return null; return (
+                        {openPlayer===pl.name&&isAdmin&&(()=>{ const h=targetHint(pl); if(!h) return null; return (
                           <div style={{fontSize:10,color:T.ink3,background:T.paper2||'#f7f7f8',borderRadius:6,padding:'6px 8px',marginBottom:8,lineHeight:1.5}}>
                             🎯 {h.tr&&h.tr.target>0?<>Month target <b>{_lakh(h.tr.target)}</b> · bill sales counted <b>{_lakh(h.billMonth)}</b> (of {_lakh(h.tr.invoiced)} invoiced) · {h.share==null?'no weekly target (entire monthly target applies)':<>week {editWeek.label} share <b>{_lakh(h.share)}</b></>} · billed this week <b>{_fmtAmt(h.billWeek)}</b></>:<>No monthly target found in OPS</>} · booked this week <b>{_fmtAmt(h.booked)}</b>
                           </div>
                         ); })()}
-                        {/* +1 / −1 counter per criterion */}
-                        <div style={{display:'flex',flexDirection:'column',gap:6}}>
+                        {/* +1 / −1 counter per criterion, with its remarks */}
+                        {openPlayer===pl.name&&<div style={{display:'flex',flexDirection:'column',gap:6}}>
                           {LEAGUE_MANUAL_FIELDS.filter(f=>!f.signed||isAdmin).map(f=>{
                             const val=Number((draftRows[pl.name]||{})[f.key])||0;
+                            const remark = val!==0 && <input value={((draftRows[pl.name]||{}).remarks||{})[f.key]||''} onChange={e=>setRemark(pl.name,f.key,e.target.value)} maxLength={300} placeholder="Remarks (required)" aria-label={'Remarks for '+f.label} style={{width:'100%',height:34,marginTop:4,border:`1px solid ${T.line}`,borderRadius:7,padding:'0 9px',fontSize:13,color:T.ink,boxSizing:'border-box'}}/>;
                             if(f.signed){ return (
-                            <div key={f.key} style={{display:'flex',alignItems:'center',gap:8,padding:'5px 8px',background:val>0?(T.okSoft||'#deefe3'):(val<0?(T.badSoft||'#fdecec'):(T.paper2||'#f7f7f8')),border:`1px solid ${val>0?T.ok:(val<0?T.bad:T.line)}`,borderRadius:8}}>
+                            <div key={f.key}><div style={{display:'flex',alignItems:'center',gap:8,padding:'5px 8px',background:val>0?(T.okSoft||'#deefe3'):(val<0?(T.badSoft||'#fdecec'):(T.paper2||'#f7f7f8')),border:`1px solid ${val>0?T.ok:(val<0?T.bad:T.line)}`,borderRadius:8}}>
                               <div style={{flex:1,minWidth:0}}>
                                 <div style={{fontSize:11,fontWeight:700,color:T.ink2}}>{f.label}</div>
                                 <div style={{fontSize:9,color:T.ink4}}>+ bonus / − penalty · 1 pt each</div>
@@ -8374,11 +8537,11 @@ function LeagueScreen({ctx}) {
                               <button onClick={()=>setDraftDelta(pl.name,f.key,-1)} title="Deduct a point" style={{width:30,height:30,borderRadius:99,border:`1.5px solid ${T.bad}`,background:'#fff',color:T.bad,fontSize:19,fontWeight:800,lineHeight:1,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>−</button>
                               <span style={{minWidth:26,textAlign:'center',fontFamily:T.mono,fontSize:16,fontWeight:900,color:val<0?T.bad:(val>0?T.ok:T.ink)}}>{val>0?'+':''}{val}</span>
                               <button onClick={()=>setDraftDelta(pl.name,f.key,+1)} title="Add a point" style={{width:30,height:30,borderRadius:99,border:`1.5px solid ${T.ok}`,background:T.ok,color:'#fff',fontSize:19,fontWeight:800,lineHeight:1,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>+</button>
-                            </div>
+                            </div>{remark}</div>
                             ); }
                             const bad=f.tone==='bad';
                             return (
-                            <div key={f.key} style={{display:'flex',alignItems:'center',gap:8,padding:'5px 8px',background:val>0?(bad?(T.badSoft||'#fdecec'):(T.greenSoft||'#eaf6ee')):(T.paper2||'#f7f7f8'),border:`1px solid ${val>0?(bad?T.bad:T.green):T.line}`,borderRadius:8}}>
+                            <div key={f.key}><div style={{display:'flex',alignItems:'center',gap:8,padding:'5px 8px',background:val>0?(bad?(T.badSoft||'#fdecec'):(T.greenSoft||'#eaf6ee')):(T.paper2||'#f7f7f8'),border:`1px solid ${val>0?(bad?T.bad:T.green):T.line}`,borderRadius:8}}>
                               <div style={{flex:1,minWidth:0}}>
                                 <div style={{fontSize:11,fontWeight:700,color:bad?T.bad:T.ink2,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{f.label}</div>
                                 <div style={{fontSize:9,color:T.ink4}}>{(PTS[f.ptsKey]>0?'+':'')}{PTS[f.ptsKey]} pt each</div>
@@ -8386,9 +8549,9 @@ function LeagueScreen({ctx}) {
                               <button onClick={()=>setDraftDelta(pl.name,f.key,-1)} disabled={val<=0} title="Remove one" style={{width:30,height:30,borderRadius:99,border:`1.5px solid ${val<=0?T.line:T.bad}`,background:'#fff',color:val<=0?T.ink4:T.bad,fontSize:19,fontWeight:800,lineHeight:1,cursor:val<=0?'default':'pointer',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>−</button>
                               <span style={{minWidth:26,textAlign:'center',fontFamily:T.mono,fontSize:16,fontWeight:900,color:T.ink}}>{val}</span>
                               <button onClick={()=>setDraftDelta(pl.name,f.key,+1)} title="Add one" style={{width:30,height:30,borderRadius:99,border:`1.5px solid ${bad?T.warn:T.green}`,background:bad?T.warn:T.green,color:'#fff',fontSize:19,fontWeight:800,lineHeight:1,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>+</button>
-                            </div>
+                            </div>{remark}</div>
                           );})}
-                        </div>
+                        </div>}
                       </div>
                     );})}
                   </div>
@@ -8411,7 +8574,8 @@ function LeagueScreen({ctx}) {
 // ("<NAME> LEADS"). This screen shows each salesperson's leads with all the
 // details from the sheet, lets a salesperson add a new lead (appended to their
 // own tab), and flags leads that have converted into an order (matched by phone),
-// which earn +1 point in the 4S Premier League (+5 more once the order is installed).
+// which earn points in the 4S Premier League (+1, or +5 if the order is also closed in
+// the lead's month).
 const LEADS_PEOPLE = ['SWATI','ARCHITA','ADITYA','BISWAJIT','SAROJ','PRITISH'];
 // Which lead register a user owns. A name containing a known register name owns
 // it; otherwise the first word of their name is their own register (e.g.
@@ -10162,8 +10326,8 @@ function LeadsScreen({ctx}){
   // Every booking date this salesperson has, per customer phone (sorted ascending).
   // A lead is "converted" by the FIRST order booked on a LATER DAY than the lead was
   // added (lead Saturday → sale Sunday counts; same-day sale does not). Leads added
-  // also follow the 30-day rule (see leadLifecycle): not converted
-  // within 30 days → Lost (−5), resettable for 7 days, after which it stays Lost.
+  // also follow the month rule (see leadLifecycle): not converted in the month they were
+  // added → −5 and Lost, resettable for 7 days, after which they stay Lost.
   const today = _todayISO();
   const phoneDates = React.useMemo(()=>_leadOrderDates(orders, sel),[orders,sel]);
   const life = React.useMemo(()=>{ const m=new Map(); allRows.forEach(l=>m.set(l, leadLifecycle(l, phoneDates, today))); return m; },[allRows,phoneDates,today]);
@@ -10176,19 +10340,25 @@ function LeadsScreen({ctx}){
   const fuTodayRows  = rows.filter(l=>planOf(l).dueToday);
   const fuMissedRows = rows.filter(l=>planOf(l).missed.length>0);
   const fuCharged = rows.reduce((s,l)=>s+planOf(l).charged.length,0);
-  const fuPts = -Math.abs(Number(leaguePts(ctx.league).leadFollowup)||0);   // admin-adjustable (default −2)
+  const fuPts = -Math.abs(Number(leaguePts(ctx.league).leadFuMiss)||0);   // admin-adjustable (default −1)
   const [filter,setFilter] = useState('all');
   useEffect(()=>{ setFilter('all'); },[sel]);
   const shownRows = filter==='today'?fuTodayRows:(filter==='missed'?fuMissedRows:(filter==='lost'?lostRows:rows));
   const [fuModal,setFuModal] = useState(null);   // { lead, stage, due, person }
   const dueRows  = rows.filter(l=>{ const lc=lifeOf(l); return lc.tracked && lc.status==='open'; });
-  const lostPenRows = resetRows.filter(l=>lifeOf(l).penalised);
-  const lostPts = -Math.abs(Number(leaguePts(ctx.league).leadLost)||0);   // admin-adjustable (default −5)
+  const lostPts = -Math.abs(Number(leaguePts(ctx.league).leadNotConv)||0);   // admin-adjustable (default −5)
+  const bookPts = Number(leaguePts(ctx.league).leadConvBook)||0, samePts = Number(leaguePts(ctx.league).leadConvSame)||0;
   // The order ISO date that converted this lead, or null if it hasn't converted.
   const convOrderISO = l => lifeOf(l).convISO || null;
   const isConverted = l => !!convOrderISO(l);
   const convCount = rows.filter(isConverted).length;
-  const convEarn  = rows.filter(l=>isConverted(l) && !planOf(l).missed.length).length;   // a missed follow-up forfeits the points
+  // Conversion points earned in the league this month, worked out as on the scoreboard.
+  const convPtsMonth = React.useMemo(()=>{
+    const key=String(sel||'').trim().toLowerCase(); if(!key) return 0;
+    const m=leadContactMap({[sel]:allRows}, orders)[key]; if(!m) return 0;
+    const mk=today.slice(0,7), a=leagueAuto(orders, key, mk+'-01', _leagueMonthEndISO(mk), m);
+    return a.leadConv*bookPts + a.leadDone*(samePts-bookPts);
+  },[allRows,orders,sel,today,bookPts,samePts]);
 
   // ── Estimated & conversion value, per month ──────────────────────────────────
   // Estimated value is bucketed by the month the lead was ADDED; conversion value
@@ -10254,7 +10424,7 @@ function LeadsScreen({ctx}){
           </div>
           <div style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:8,padding:'10px 12px'}}>
             <div style={{fontSize:9,color:T.ink4,fontWeight:700,letterSpacing:.8}}>CONVERTED</div>
-            <div style={{fontSize:24,fontWeight:800,color:convCount>0?T.green:T.ink,lineHeight:1.1,marginTop:2}}>{convCount}<span style={{fontSize:11,fontWeight:700,color:T.ink4}}> · +{convEarn*6} pts</span></div>
+            <div style={{fontSize:24,fontWeight:800,color:convCount>0?T.green:T.ink,lineHeight:1.1,marginTop:2}}>{convCount}<span style={{fontSize:11,fontWeight:700,color:T.ink4}}> · {_ptsTxt(convPtsMonth)} this month</span></div>
           </div>
           <div style={{background:'#fff',border:`1px solid ${T.line}`,borderRadius:8,padding:'10px 12px'}}>
             <div style={{fontSize:9,color:T.ink4,fontWeight:700,letterSpacing:.8}}>EST. VALUE</div>
@@ -10286,7 +10456,7 @@ function LeadsScreen({ctx}){
           </div>
         )}
 
-        {/* 30-day rule warnings for this register */}
+        {/* Month rule warnings for this register */}
         {(resetRows.length>0 || dueRows.length>0 || fuTodayRows.length>0 || fuMissedRows.length>0) && (
           <div style={{margin:'10px 16px 2px',display:'flex',flexDirection:'column',gap:6}}>
             {fuTodayRows.length>0 && (
@@ -10301,11 +10471,11 @@ function LeadsScreen({ctx}){
             )}
             {resetRows.length>0 && (()=>{ const soon=Math.min(...resetRows.map(l=>lifeOf(l).daysToReset)); const one=resetRows.length===1; return (
               <div style={{padding:'10px 12px',background:'#fdecec',border:'1px solid #f0b4b4',borderRadius:8,fontSize:12,color:'#9b1c1c',lineHeight:1.45}}>
-                <b>⚠ {resetRows.length} lead{one?' is':'s are'} LOST and can still be reset</b> — not converted within {LEAD_CONVERT_DAYS} days{lostPenRows.length>0?<> ({lostPenRows.length===resetRows.length?'':lostPenRows.length+' of them added from 1 Dec: '}{_ptsTxt(lostPts)} each in the 4S Premier League)</>:''}. Reset {one?'it':'them'} within {LEAD_RESET_GRACE_DAYS} days, or {one?'it stays':'they stay'} Lost — {soon<=0?'TODAY is the last day for the first one':'the first one has '+soon+' day'+(soon===1?'':'s')+' left'}.
+                <b>⚠ {resetRows.length} lead{one?' is':'s are'} LOST and can still be reset</b> — not converted in time. Reset {one?'it':'them'} within {LEAD_RESET_GRACE_DAYS} days, or {one?'it stays':'they stay'} Lost — {soon<=0?'TODAY is the last day for the first one':'the first one has '+soon+' day'+(soon===1?'':'s')+' left'}.
               </div>); })()}
             {dueRows.length>0 && (()=>{ const soon=Math.min(...dueRows.map(l=>lifeOf(l).daysLeft)); const urgent=dueRows.filter(l=>lifeOf(l).daysLeft<=7).length; return (
               <div style={{padding:'10px 12px',background:urgent?'#fff4e5':T.greenSoft,border:`1px solid ${urgent?'#f0c68a':(T.greenLine||T.line)}`,borderRadius:8,fontSize:12,color:urgent?'#8a4b00':T.ink2,lineHeight:1.45}}>
-                <b>⏳ {dueRows.length} lead{dueRows.length===1?'':'s'} to convert</b> — each must be converted within {LEAD_CONVERT_DAYS} days of adding, or it turns Lost{dueRows.some(l=>lifeOf(l).penalised)?<> ({_ptsTxt(lostPts)} for leads added from 1 Dec)</>:''}. {soon<=0?'One is due TODAY':'Next due in '+soon+' day'+(soon===1?'':'s')}{urgent?' · '+urgent+' due within 7 days':''}.
+                <b>⏳ {dueRows.length} lead{dueRows.length===1?'':'s'} to convert</b> — each must be converted in the month it was added, or it turns Lost ({_ptsTxt(lostPts)}). {soon<=0?'One is due TODAY':'Next due in '+soon+' day'+(soon===1?'':'s')}{urgent?' · '+urgent+' due within 7 days':''}.
               </div>); })()}
           </div>
         )}
@@ -10348,9 +10518,9 @@ function LeadsScreen({ctx}){
                 const lc=lifeOf(l); const isLost=lc.status==='lost'; const isDue=lc.tracked&&lc.status==='open';
                 const dueTone = isDue ? (lc.daysLeft<=3?T.bad:(lc.daysLeft<=10?(T.warn||'#b45309'):T.green)) : null;
                 const edge = conv?T.green:(isLost?T.bad:(isDue&&lc.daysLeft<=3?T.bad:null));
-                // Under the 30-day rule a salesperson may delete a lead only on the day it was added.
+                // A lead that can cost points may be deleted by its salesperson only on the day it was added.
                 const _ld = String(l.date||'').slice(0,10);
-                const canDel = isAdmin || !lc.penalised || _ld>=today;
+                const canDel = isAdmin || _ld>=today || !(_ld>=LEAD_RULE_FROM || lc.penalised);
                 return (
                 <div key={sel+'|'+(l.slNo||i)+'|'+(l.contact||'')+'|'+i} style={{background:isLost?'#fff8f8':'#fff',border:`1px solid ${edge||T.line}`,borderRadius:10,padding:'11px 13px',position:'relative',overflow:'hidden'}}>
                   {edge && <div style={{position:'absolute',left:0,top:0,bottom:0,width:3,background:edge}}/>}
@@ -10359,21 +10529,21 @@ function LeadsScreen({ctx}){
                       <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}>
                         <span style={{fontFamily:T.mono,fontSize:10,color:T.ink4,fontWeight:700}}>#{l.slNo||(i+1)}</span>
                         <span style={{fontSize:14,fontWeight:800,color:T.ink}}>{l.customer||'—'}</span>
-                        {conv && <span style={{fontSize:9,fontWeight:900,letterSpacing:.4,color:'#fff',background:T.green,padding:'2px 7px',borderRadius:99,textTransform:'uppercase'}}>{fuMissed?'Converted · no points (follow-up missed)':'Converted · +1 · +5 on install'}</span>}
-                        {isLost && <span style={{fontSize:9,fontWeight:900,letterSpacing:.4,color:'#fff',background:T.bad,padding:'2px 7px',borderRadius:99,textTransform:'uppercase'}}>Lost{lc.penalised?' · '+_ptsTxt(lostPts):''}</span>}
-                        {lc.lostCount>0 && !isLost && (lc.penalised || lc.status!=='converted') && <span title={lc.penalised?'Times this lead went Lost (one deduction each)':'Times this lead went Lost'} style={{fontSize:9,fontWeight:800,color:T.bad,border:`1px solid ${T.bad}`,padding:'1px 6px',borderRadius:99}}>Lost ×{lc.lostCount}</span>}
+                        {conv && <span style={{fontSize:9,fontWeight:900,letterSpacing:.4,color:'#fff',background:T.green,padding:'2px 7px',borderRadius:99,textTransform:'uppercase'}}>{'Converted'+(cISO===_ld?' · same day, no points':fuMissed?' · no points (follow-up missed)':cISO<LEAD_MONTH_FROM?'':String(lc.cycleStart||'').slice(0,7)===cISO.slice(0,7)?' · +'+bookPts+', +'+samePts+' if closed in '+_monLabel(cISO.slice(0,7)):' · +'+bookPts)}</span>}
+                        {isLost && <span style={{fontSize:9,fontWeight:900,letterSpacing:.4,color:'#fff',background:T.bad,padding:'2px 7px',borderRadius:99,textTransform:'uppercase'}}>Lost{lc.monthly?' · '+_ptsTxt(lostPts):''}</span>}
+                        {lc.lostCount>0 && !isLost && <span title="Times this lead went Lost" style={{fontSize:9,fontWeight:800,color:T.bad,border:`1px solid ${T.bad}`,padding:'1px 6px',borderRadius:99}}>Lost ×{lc.lostCount}</span>}
                       </div>
                       {isDue && <div style={{marginTop:5,fontSize:11.5,fontWeight:800,color:dueTone}}>⏳ {lc.daysLeft<=0?'Convert TODAY — last day, or this lead is Lost':'Convert within '+lc.daysLeft+' day'+(lc.daysLeft===1?'':'s')+' (by '+lc.deadline+') or this lead is Lost'}</div>}
-                      {isLost && <div style={{marginTop:5,fontSize:11.5,fontWeight:800,color:T.bad}}>⚠ Not converted in {LEAD_CONVERT_DAYS} days — Lost on {lc.lostOn}. {lc.expired?'Not reset within '+LEAD_RESET_GRACE_DAYS+' days — it stays Lost':(lc.daysToReset===0?'TODAY is the last day to reset it':'Reset within '+lc.daysToReset+' day'+(lc.daysToReset===1?'':'s')+' (by '+lc.resetBy+') or it stays Lost')}.</div>}
+                      {isLost && <div style={{marginTop:5,fontSize:11.5,fontWeight:800,color:T.bad}}>⚠ Not converted {lc.monthly?'in '+_monLabel(lc.cycleStart.slice(0,7)):'in '+LEAD_CONVERT_DAYS+' days'} — Lost on {lc.lostOn}. {lc.expired?'Not reset within '+LEAD_RESET_GRACE_DAYS+' days — it stays Lost':(lc.daysToReset===0?'TODAY is the last day to reset it':'Reset within '+lc.daysToReset+' day'+(lc.daysToReset===1?'':'s')+' (by '+lc.resetBy+') or it stays Lost')}.</div>}
                       {l.product && <div style={{fontSize:12,color:T.ink2,marginTop:3}}>{l.product}</div>}
-                      <div style={{fontSize:11,color:T.ink4,fontFamily:T.mono,marginTop:3}}>{l.date||'—'}{l.time?' '+l.time:''}{l.contact?' · '+l.contact:''}{conv?' · converted '+_monLabel(cISO.slice(0,7)):''}</div>
+                      <div style={{fontSize:11,color:T.ink4,fontFamily:T.mono,marginTop:3}}>{lc.recounted?LEAD_MONTH_FROM+' (first added '+l.date+')':(l.date||'—')+(l.time?' '+l.time:'')}{l.contact?' · '+l.contact:''}{conv?' · converted '+_monLabel(cISO.slice(0,7)):''}</div>
                     </div>
                     <div style={{textAlign:'right',flexShrink:0}}>
                       {l.amount?<div style={{fontSize:14,fontFamily:T.mono,fontWeight:800,color:T.ink}}>₹{(Number(String(l.amount).replace(/[^\d.]/g,''))||0).toLocaleString('en-IN')}</div>:<div style={{fontSize:11,color:T.ink4}}>—</div>}
                       <div style={{display:'flex',alignItems:'center',justifyContent:'flex-end',gap:10,marginTop:6}}>
                         {!readOnly && (isAdmin||isOwn) && conv && <button onClick={e=>{e.stopPropagation();setAddPrefill({customer:l.customer||'',contact:l.contact||''});setShowAdd(true);}} title="Log new items this customer now wants — starts a fresh lead; the converted one keeps its points" style={{fontSize:11,fontWeight:800,color:T.green,background:'none',border:'none',padding:0,cursor:'pointer'}}>＋ New items</button>}
                         {!readOnly && (isAdmin||isOwn) && <button onClick={e=>{e.stopPropagation();setEditLead({...l,_person:sel,_converted:conv});}} style={{fontSize:11,fontWeight:700,color:T.ink3,background:'none',border:'none',padding:0,cursor:'pointer'}}>Edit ✎</button>}
-                        {!readOnly && (isAdmin||(isOwn&&!lc.expired)) && isLost && <button onClick={async e=>{e.stopPropagation(); if(!window.confirm('Reset lead #'+(l.slNo||(i+1))+(l.customer?' · '+l.customer:'')+'?\n\nIts '+LEAD_CONVERT_DAYS+'-day conversion clock starts again from today.'+(lc.penalised?' The '+Math.abs(lostPts)+' points already deducted stay deducted.':''))) return; await doResetLead({salesPerson:sel,slNo:l.slNo});}} style={{fontSize:11,fontWeight:800,color:'#fff',background:T.bad,border:'none',borderRadius:6,padding:'4px 9px',cursor:'pointer'}}>↻ Reset</button>}
+                        {!readOnly && (isAdmin||(isOwn&&!lc.expired)) && isLost && <button onClick={async e=>{e.stopPropagation(); if(!window.confirm('Reset lead #'+(l.slNo||(i+1))+(l.customer?' · '+l.customer:'')+'?\n\nIt is counted from today and must be converted this month, or '+_ptsTxt(lostPts)+'.'+(lc.monthly?' The '+Math.abs(lostPts)+' points already deducted stay deducted.':''))) return; await doResetLead({salesPerson:sel,slNo:l.slNo});}} style={{fontSize:11,fontWeight:800,color:'#fff',background:T.bad,border:'none',borderRadius:6,padding:'4px 9px',cursor:'pointer'}}>↻ Reset</button>}
                         {!readOnly && (isAdmin||isOwn) && canDel && <button onClick={async e=>{e.stopPropagation(); if(!window.confirm('Delete lead #'+(l.slNo||(i+1))+(l.customer?' · '+l.customer:'')+' for '+sel+'? This cannot be undone.')) return; await doDeleteLead({salesPerson:sel,slNo:l.slNo});}} style={{fontSize:11,fontWeight:700,color:T.bad,background:'none',border:'none',padding:0,cursor:'pointer'}}>Delete ✕</button>}
                         {l.contact && <a href={'https://wa.me/91'+_normPhone(l.contact)} target="_blank" rel="noopener" onClick={e=>e.stopPropagation()} style={{fontSize:11,fontWeight:700,color:T.green,textDecoration:'none'}}>WhatsApp ↗</a>}
                       </div>
