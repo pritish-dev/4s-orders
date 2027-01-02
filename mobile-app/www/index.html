@@ -6229,10 +6229,10 @@ function leadFollowupMessages(l, stage, senderName){
 // Happy calling is NOT here: it is now awarded automatically from orders that carry
 // a Happy Code (see leagueAuto), so it is no longer entered by hand.
 const LEAGUE_MANUAL_FIELDS = [
-  // Every mark given here needs remarks; they show when the mark is tapped on the board.
+  // Every mark given here needs remarks (except `noRemarks` ones: reviews); they show when the mark is tapped on the board.
   // To add a category: a line here, its weight in LEAGUE_PTS (+ LEAGUE_PTS_EDITABLE) and
   // its key in LEAGUE_EXTRA_FIELDS / POINT_KEYS in Code.gs. Its column appears by itself.
-  { key:'reviews',         ptsKey:'review',          label:'Reviews',                     short:'Reviews',       tone:'good' },
+  { key:'reviews',         ptsKey:'review',          label:'Reviews',                     short:'Reviews',       tone:'good', noRemarks:true },
   { key:'btlActivity',     ptsKey:'btlActivity',     label:'BTL activity',                short:'BTL activity',  tone:'good' },
   { key:'innovator',       ptsKey:'innovator',       label:'Innovator',                   short:'Innovator',     tone:'good' },
   { key:'saleBooster',     ptsKey:'saleBooster',     label:'Sale Booster',                short:'Sale Booster',  tone:'good' },
@@ -6257,7 +6257,7 @@ function leagueMarkEntries(scores, playerName, key, startISO, endISO){
   return (scores||[]).filter(s=>{
     const d=String(s.date||'').slice(0,10);
     return String(s.player||'').trim().toLowerCase()===playerName.toLowerCase() && d>=startISO && d<=endISO && Number(s[key]);
-  }).map(s=>{ const m=(s.remarks||{})[key]||{}; return { date:String(s.date).slice(0,10), count:Number(s[key]), text:String(m.t||''), by:String(m.by||'') }; })
+  }).map(s=>{ const m=(s.remarks||{})[key]||{}; return { date:String(s.date).slice(0,10), count:Number(s[key]), text:String(m.t||''), by:String(m.by||''), noRemarks:LEAGUE_MANUAL_FIELDS.some(f=>f.key===key&&f.noRemarks) }; })
     .sort((a,b)=>a.date.localeCompare(b.date));
 }
 const _pad2 = n => String(n).padStart(2,'0');
@@ -7067,12 +7067,21 @@ function MonthlyTargetScreen({ctx}) {
   );
 }
 
-// A player avatar — initials on the team accent (no photos stored → lean file).
+// Photos of the salespeople: square JPGs in team/, by FIRST NAME in capitals. To add
+// one, put the file in team/ and add a line here. No photo → the initials are shown.
+const TEAM_PHOTOS = { JITENDRA:'jitendra.jpg', ADITYA:'aditya.jpg' };
+function teamPhotoUrl(name){
+  const f = TEAM_PHOTOS[String(name||'').trim().toUpperCase().split(/\s+/)[0]];
+  return f ? CATALOG_BASE.replace(/catalog\/$/,'team/')+f : '';
+}
+// A player avatar — the photo in a small circle, or initials on the team accent.
 function LeagueAvatar({name, team, size=34, captain}) {
+  const [noImg,setNoImg] = useState(false);
+  const photo = teamPhotoUrl(name);
   const initials = String(name||'?').trim().slice(0,2).toUpperCase();
   return (
     <div style={{position:'relative',flexShrink:0,width:size,height:size,borderRadius:99,background:team.grad,color:'#fff',display:'flex',alignItems:'center',justifyContent:'center',fontWeight:800,fontSize:size*0.36,fontFamily:T.mono,boxShadow:'0 1px 3px rgba(0,0,0,.25)',border:'2px solid rgba(255,255,255,.85)'}}>
-      {initials}
+      {photo&&!noImg?<img src={photo} alt="" onError={()=>setNoImg(true)} style={{width:'100%',height:'100%',borderRadius:99,objectFit:'cover',display:'block'}}/>:initials}
       {captain&&<span title="Captain" style={{position:'absolute',bottom:-3,right:-3,width:size*0.42,height:size*0.42,borderRadius:99,background:'#f5c518',color:'#3a2a00',fontSize:size*0.24,fontWeight:900,display:'flex',alignItems:'center',justifyContent:'center',border:'1.5px solid #fff'}}>C</span>}
     </div>
   );
@@ -7086,7 +7095,7 @@ function LeagueTeamCard({team, isLeader, decided, grid, onView}) {
   const soft = T.paper2||'#f7f7f8';
   const th = {padding:'7px 6px',fontSize:9.5,fontWeight:800,lineHeight:1.2,color:T.ink4,textAlign:'center',verticalAlign:'bottom',background:soft,borderBottom:`1px solid ${T.line}`,borderRight:`1px solid ${T.line}`,minWidth:54,maxWidth:66};
   const td = {padding:0,textAlign:'center',background:'#fff',borderBottom:`1px solid ${T.line}`,borderRight:`1px solid ${T.line}`,fontFamily:T.mono,fontSize:13,fontWeight:800};
-  const left  = {position:'sticky',left:0,zIndex:1,minWidth:104,maxWidth:130,textAlign:'left'};
+  const left  = {position:'sticky',left:0,zIndex:1,minWidth:112,maxWidth:136,textAlign:'left'};
   const right = {position:'sticky',right:0,zIndex:1,minWidth:50,borderLeft:`1px solid ${T.line}`,borderRight:'none'};
   const btn = {width:'100%',minHeight:44,padding:'4px 6px',background:'none',border:'none',font:'inherit',color:'inherit',cursor:'pointer'};
   return (
@@ -7131,8 +7140,8 @@ function LeagueTeamCard({team, isLeader, decided, grid, onView}) {
             {team.players.map(p=>{ const tg=p.auto.tgt; return (
               <tr key={p.name}>
                 <td style={{...td,...left,fontFamily:'inherit'}}>
-                  <button onClick={()=>onView(team,p,null)} title="See all the points" style={{...btn,display:'flex',alignItems:'center',gap:7,textAlign:'left'}}>
-                    <LeagueAvatar name={p.name} team={team} size={26} captain={p.captain}/>
+                  <button onClick={()=>onView(team,p,null)} title="See the photo and all the points" style={{...btn,display:'flex',alignItems:'center',gap:7,textAlign:'left'}}>
+                    <LeagueAvatar name={p.name} team={team} size={32} captain={p.captain}/>
                     <span style={{fontSize:11.5,fontWeight:800,color:T.ink,overflow:'hidden',textOverflow:'ellipsis'}}>{p.name}</span>
                   </button>
                 </td>
@@ -7165,6 +7174,8 @@ function LeagueTeamCard({team, isLeader, decided, grid, onView}) {
 }
 // What is behind a mark on the scoreboard: the calculation, and the remarks of marks given by hand.
 function LeagueMarkModal({view, onClose}) {
+  const [noImg,setNoImg] = useState(false);
+  const photo = view.photo ? teamPhotoUrl(view.name) : '';
   const sgn = v => (v>0?'+':v<0?'−':'')+Math.abs(v);
   useEffect(()=>{ const k=e=>{ if(e.key==='Escape') onClose(); }; window.addEventListener('keydown',k); return ()=>window.removeEventListener('keydown',k); },[]);
   return (
@@ -7177,6 +7188,7 @@ function LeagueMarkModal({view, onClose}) {
           </div>
           <button onClick={onClose} style={{height:32,padding:'0 12px',borderRadius:7,border:`1px solid ${T.line}`,background:'#fff',color:T.ink2,fontSize:12,fontWeight:700,cursor:'pointer'}}>Close</button>
         </div>
+        {photo&&!noImg&&<img src={photo} alt={view.name} onError={()=>setNoImg(true)} style={{display:'block',width:'100%',maxWidth:300,aspectRatio:'1 / 1',objectFit:'cover',borderRadius:12,margin:'12px auto 0'}}/>}
         <div style={{marginTop:10}}>
           {view.lines.map((l,i)=>(
             <div key={i} style={{display:'flex',gap:8,alignItems:'baseline',padding:'6px 0',borderTop:`1px solid ${T.line}`,fontSize:12.5}}>
@@ -7188,11 +7200,11 @@ function LeagueMarkModal({view, onClose}) {
           {!view.lines.length&&!(view.entries||[]).length&&<div style={{padding:'10px 0',fontSize:12.5,color:T.ink4}}>No marks here.</div>}
         </div>
         {(view.entries||[]).length>0&&<div style={{marginTop:10}}>
-          <div style={{fontSize:12,fontWeight:800,color:T.ink}}>Remarks</div>
+          <div style={{fontSize:12,fontWeight:800,color:T.ink}}>{view.entries.every(e=>e.noRemarks)?'Dates':'Remarks'}</div>
           {view.entries.map((e,i)=>(
             <div key={i} style={{padding:'7px 0',borderBottom:`1px solid ${T.line}`}}>
               <div style={{fontSize:11,color:T.ink4}}>{[prettyDate(e.date), e.cat, '× '+e.count, e.by&&'by '+e.by].filter(Boolean).join(' · ')}</div>
-              <div style={{fontSize:13,color:e.text?T.ink:T.ink4,lineHeight:1.45,whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{e.text||'No remarks were recorded for this mark.'}</div>
+              <div style={{fontSize:13,color:e.text?T.ink:T.ink4,lineHeight:1.45,whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{e.text||(e.noRemarks?'':'No remarks were recorded for this mark.')}</div>
             </div>
           ))}
         </div>}
@@ -7280,7 +7292,7 @@ function LeagueScreen({ctx}) {
   // What is behind a tapped mark: its calculation and, for marks given by hand, the remarks.
   const [markView,setMarkView] = useState(null);
   const marksOf = (name, key, from, to) => LEAGUE_MANUAL_FIELDS.some(f=>f.key===key) ? leagueMarkEntries(league&&league.scores, name, key, from, to) : null;
-  const viewCell = (team, p, col) => setMarkView({ team, name:p.name, title:col?((LEAGUE_MANUAL_FIELDS.find(f=>f.key===col.key)||{}).label||col.short):'All points', sub:selWeek.label+' · '+selWeek.range,
+  const viewCell = (team, p, col) => setMarkView({ team, name:p.name, photo:!col, title:col?((LEAGUE_MANUAL_FIELDS.find(f=>f.key===col.key)||{}).label||col.short):'All points', sub:selWeek.label+' · '+selWeek.range,
     lines: grid.linesOf(p.name).filter(l=>!col||l.key===col.key), total: col?null:p.pts,
     entries: col ? marksOf(p.name, col.key, selWeek.startISO, selWeek.endISO)
       : LEAGUE_MANUAL_FIELDS.reduce((acc,f)=>acc.concat(marksOf(p.name, f.key, selWeek.startISO, selWeek.endISO).map(e=>({...e,cat:f.label}))),[]) });
@@ -7680,7 +7692,7 @@ function LeagueScreen({ctx}) {
     if(leagueWeekSnap(league, _leagueWeekStartOf(editDate))){ ctx.showToast&&ctx.showToast('That league week is closed — its score is frozen and can no longer be changed.','bad'); return; }
     const row=draftRows[pl.name]||{}, was=entryFor(editDate,pl.name), rem=row.remarks||{};
     // Remarks first: every mark that is new or changed must say what it is for.
-    const missing=LEAGUE_MANUAL_FIELDS.filter(f=>{ const n=Number(row[f.key])||0; return n && !String(rem[f.key]||'').trim() && (n!==(Number(was[f.key])||0) || ((was.remarks||{})[f.key]||{}).t); });
+    const missing=LEAGUE_MANUAL_FIELDS.filter(f=>{ const n=Number(row[f.key])||0; return n && !f.noRemarks && !String(rem[f.key]||'').trim() && (n!==(Number(was[f.key])||0) || ((was.remarks||{})[f.key]||{}).t); });
     if(missing.length){ ctx.showToast&&ctx.showToast('Write remarks for: '+missing.map(f=>f.label).join(', '),'bad'); return; }
     setSavingPlayer(pl.name);
     const payload={ date:editDate, player:pl.name, team:team.name, notes:'' };
@@ -8404,7 +8416,7 @@ function LeagueScreen({ctx}) {
                 ['Bill sales %','team score = % of the weekly target (week 5: the entire monthly target) achieved on BILL SALES (taxable value invoiced, from the Monthly Target section) — not on the order-booking amount. A bill counts once its order is Complete (Installation Done) or Delivered / Partial Delivery — such an order does not have to be marked Installation Done first. Bills of B2B and Free Stock orders are never counted. An invoice with no SO No on it also counts; but if the invoice has an SO No and the order in the app is missing it, the bill does not count until the order\'s SO No is filled in. Orders at "Delivery at Godown" are not counted unless the admin switches them on (100% → 100 pts)'],
                 ['Positive marks (manual)',LEAGUE_MANUAL_FIELDS.filter(f=>f.tone==='good'&&f.key!=='reviews').map(f=>f.label+' '+_ptsTxt(PTS[f.ptsKey])).join(', ')],
                 ['Negative marks (manual)',LEAGUE_MANUAL_BAD.map(f=>f.label+' '+_ptsTxt(PTS[f.ptsKey])).join(', ')],
-                ['Remarks','every mark given by hand must have remarks. Tap the mark on the scoreboard to read them. A category gets its own column once somebody has points in it'],
+                ['Remarks','every mark given by hand must have remarks, except reviews. Tap the mark on the scoreboard to read them. A category gets its own column once somebody has points in it'],
                 ['Happy calling',_ptsTxt(PTS.happyCalling)+' per order with a Happy Code (auto)'],
                 ['Lead converted (auto)',_ptsTxt(PTS.leadConvBook)+' when a lead you added books an order on a later day (matched by phone). If that order is also closed (Installation Done, or Delivered for 4S orders) in the month the lead was added, the lead is worth '+_ptsTxt(PTS.leadConvSame)+' in total instead. Any missed follow-up on the lead → no conversion points at all. Lead added and sold on the same day → no points'],
                 ['Lead not converted in its month (auto)','every lead must be converted in the month it was added. If not, '+_ptsTxt(-Math.abs(PTS.leadNotConv))+', charged on the last day of that month (taken off again if it books that day), and the lead turns Lost. An order booked later still earns '+_ptsTxt(PTS.leadConvBook)+'. Older leads that were still open on 1 Jan 2027 are counted as added on 1 Jan. Leads already Lost by then cost nothing. A Lost lead can be reset within 7 days: it is then counted from the reset date, under the same rule'],
@@ -8576,7 +8588,7 @@ function LeagueScreen({ctx}) {
                         {openPlayer===pl.name&&<div style={{display:'flex',flexDirection:'column',gap:6}}>
                           {LEAGUE_MANUAL_FIELDS.filter(f=>!f.signed||isAdmin).map(f=>{
                             const val=Number((draftRows[pl.name]||{})[f.key])||0;
-                            const remark = val!==0 && <input value={((draftRows[pl.name]||{}).remarks||{})[f.key]||''} onChange={e=>setRemark(pl.name,f.key,e.target.value)} maxLength={300} placeholder="Remarks (required)" aria-label={'Remarks for '+f.label} style={{width:'100%',height:34,marginTop:4,border:`1px solid ${T.line}`,borderRadius:7,padding:'0 9px',fontSize:13,color:T.ink,boxSizing:'border-box'}}/>;
+                            const remark = val!==0 && !f.noRemarks && <input value={((draftRows[pl.name]||{}).remarks||{})[f.key]||''} onChange={e=>setRemark(pl.name,f.key,e.target.value)} maxLength={300} placeholder="Remarks (required)" aria-label={'Remarks for '+f.label} style={{width:'100%',height:34,marginTop:4,border:`1px solid ${T.line}`,borderRadius:7,padding:'0 9px',fontSize:13,color:T.ink,boxSizing:'border-box'}}/>;
                             if(f.signed){ return (
                             <div key={f.key}><div style={{display:'flex',alignItems:'center',gap:8,padding:'5px 8px',background:val>0?(T.okSoft||'#deefe3'):(val<0?(T.badSoft||'#fdecec'):(T.paper2||'#f7f7f8')),border:`1px solid ${val>0?T.ok:(val<0?T.bad:T.line)}`,borderRadius:8}}>
                               <div style={{flex:1,minWidth:0}}>

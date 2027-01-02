@@ -31,7 +31,7 @@ var OPS_SHEET_ID    = '12RtOVqlOicoGlF2oLRBv3wB9eeludiz08AFKbhPcNqs';
 // CRM spreadsheet ("B2C FRANCHISE APP ORDER DETAILS 26-27") — one row per ordered item
 var CRM_SHEET_ID    = '1wFpK-WokcZB6k1vzG7B6JO5TdGHrUwdgvVm_-UQse54';
 var CRM_TAB_NAME    = 'B2C FRANCHISE APP ORDER DETAILS 26-27';
-var SCRIPT_VERSION  = 'v107';   // bump this whenever you redeploy
+var SCRIPT_VERSION  = 'v108';   // bump this whenever you redeploy
 // MIS_Daily tab (in the OPS sheet) — Godrej MIS committed-stock feed, imported by
 // the CRM dashboard (godrej-crm-streamlit) from the daily Godrej MIS e-mail.
 // Keyed by SO_NO (= the order's WON / Godrej SO number).
@@ -6185,13 +6185,13 @@ function handleLeagueSaveScore(body) {
       if (n) extra[f] = n;
     });
     row.push(JSON.stringify(extra));
-    // Every mark that is new or changed needs remarks.
+    // Every mark that is new or changed needs remarks, except reviews.
     var now = _leagueMarks(row), rem = {}, missing = [], byName = String(_lookupName(by) || by);
     Object.keys(LEAGUE_MARK_LABELS).forEach(function (f) {
       if (!now[f]) return;
       var same = now[f] === prev[f], old = prevRem[f];
       var t = (f === 'targetAdj' && role !== 'admin') ? '' : String((sent && sent[f]) || '').trim().slice(0, 300);
-      if (!t) { if (!same) missing.push(LEAGUE_MARK_LABELS[f]); else if (old) rem[f] = old; return; }
+      if (!t) { if (!same && f !== 'reviews') missing.push(LEAGUE_MARK_LABELS[f]); else if (old) rem[f] = old; return; }
       rem[f] = (same && old && old.t === t) ? old : { t: t, by: byName, at: stamp };
     });
     if (missing.length) return { ok: false, error: 'Write remarks for: ' + missing.join(', ') + (sent ? '.' : '. Close and reopen the app to get the remarks box.') };
